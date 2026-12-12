@@ -17,10 +17,7 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
-// Issue #5551: Tool schema with 13-branch oneOf causes ChatGPT Codex upstream
-// to abort silently. The executor must simplify the complex union without destroying
-// property names, enum values, or sibling properties.
-func TestCodexExecutorSimplifiesComplexOneOfToolSchema(t *testing.T) {
+func TestCodexExecutorPreservesComplexOneOfToolSchema(t *testing.T) {
 	var gotBody []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, errRead := io.ReadAll(r.Body)
@@ -114,11 +111,9 @@ func TestCodexExecutorSimplifiesComplexOneOfToolSchema(t *testing.T) {
 		t1Tool = tools[0]
 	}
 
-	// Complex oneOf must be removed from action property
-	if t1Tool.Get("parameters.properties.action.oneOf").Exists() {
-		t.Fatalf("expected complex oneOf to be removed from tool parameters, got: %s", t1Tool.Get("parameters").Raw)
+	if len(t1Tool.Get("parameters.properties.action.oneOf").Array()) != 13 {
+		t.Fatal("oneOf constraints lost")
 	}
-	// Action type and enum must be preserved
 	if t1Tool.Get("parameters.properties.action.type").String() != "string" {
 		t.Fatalf("expected action.type = string, got: %s", t1Tool.Get("parameters.properties.action.type").String())
 	}
@@ -973,11 +968,7 @@ func TestOpenAICompatExecutor_NormalizesToolIntegerTypesForCodexUserAgent_NonCod
 	}
 }
 
-// Issue #7690: Codex Responses rejects function tool schemas containing "uniqueItems"
-// on gpt-6.2-astra when "strict" is omitted or true. All Codex HTTP and WebSocket
-// execution paths must strip uniqueItems while preserving strict semantics and literal
-// properties named "uniqueItems".
-func TestCodexExecutor_StripsUniqueItemsFromToolSchemas(t *testing.T) {
+func TestCodexExecutor_PreservesUniqueItemsInToolSchemas(t *testing.T) {
 	requestPayload := []byte(`{
 		"model": "gpt-6.2-astra",
 		"instructions": "Reply with ok",
@@ -1032,8 +1023,8 @@ func TestCodexExecutor_StripsUniqueItemsFromToolSchemas(t *testing.T) {
 		if askTool.Get("strict").Exists() {
 			t.Fatalf("%s: expected omitted strict on ask_user to remain omitted, got %s", mode, askTool.Get("strict").Raw)
 		}
-		if askTool.Get("parameters.properties.options.uniqueItems").Exists() {
-			t.Fatalf("%s: expected ask_user options.uniqueItems to be stripped, got %s", mode, askTool.Get("parameters.properties.options").Raw)
+		if askTool.Get("parameters.properties.options.uniqueItems").Type != ojson.True {
+			t.Fatalf("%s: expected ask_user options.uniqueItems to be preserved, got %s", mode, askTool.Get("parameters.properties.options").Raw)
 		}
 		strictTool := ojson.GetBytes(body, `tools.#(name=="strict_tags")`)
 		if !strictTool.Exists() {
@@ -1042,8 +1033,8 @@ func TestCodexExecutor_StripsUniqueItemsFromToolSchemas(t *testing.T) {
 		if strictTool.Get("strict").Type != ojson.True {
 			t.Fatalf("%s: expected strict=true preserved on strict_tags, got %s", mode, strictTool.Get("strict").Raw)
 		}
-		if strictTool.Get("parameters.properties.tags.uniqueItems").Exists() {
-			t.Fatalf("%s: expected strict_tags tags.uniqueItems to be stripped, got %s", mode, strictTool.Get("parameters.properties.tags").Raw)
+		if strictTool.Get("parameters.properties.tags.uniqueItems").Type != ojson.False {
+			t.Fatalf("%s: expected strict_tags tags.uniqueItems to be preserved, got %s", mode, strictTool.Get("parameters.properties.tags").Raw)
 		}
 		if gotType := strictTool.Get("parameters.properties.uniqueItems.type").String(); gotType != "boolean" {
 			t.Fatalf("%s: expected literal property uniqueItems preserved, got %q", mode, gotType)

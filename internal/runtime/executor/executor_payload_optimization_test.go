@@ -254,7 +254,6 @@ func TestExecutorPayloadSingleDocPipelinesByteConsistency(t *testing.T) {
 
 		byteOut := bytes.Clone(raw)
 		byteOut = normalizeCodexInstructions(byteOut)
-		byteOut = ensureWebSearchToolForHistory(byteOut, opts.Headers)
 		byteOut = ensureImageGenerationTool(byteOut, "gpt-5", nil, opts.Headers)
 		byteOut = normalizeCodexParallelToolCalls(byteOut, opts.Headers)
 		byteOut = sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURL(ctx, "codex executor", byteOut, false, "gpt-5", "")
@@ -262,7 +261,6 @@ func TestExecutorPayloadSingleDocPipelinesByteConsistency(t *testing.T) {
 
 		doc := ojson.NewDoc(bytes.Clone(raw))
 		normalizeCodexInstructionsDoc(doc)
-		ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
 		ensureImageGenerationToolDoc(doc, "gpt-5", nil, opts.Headers)
 		normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
 		sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, false, "gpt-5", "")

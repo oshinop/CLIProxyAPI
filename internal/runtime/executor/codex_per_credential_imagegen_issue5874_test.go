@@ -231,7 +231,6 @@ func TestCodexPerCredentialDisableImageGeneration_MixedInstanceAndModes(t *testi
 			t.Fatalf("azure key should not inject image_generation; body=%s", got)
 		}
 
-		// Default API key with nil override still injects.
 		defaultKeyAuth := &cliproxyauth.Auth{
 			ID:       "default-key",
 			Provider: "codex",
@@ -239,11 +238,10 @@ func TestCodexPerCredentialDisableImageGeneration_MixedInstanceAndModes(t *testi
 				cliproxyauth.AttributeAPIKey: "sk-default",
 			},
 		}
-		if got := runCodexCaptureRequest(t, "http", true, cfg, defaultKeyAuth, "gpt-5.4", chatPayload); !payloadHasImageGenerationTool(got) {
-			t.Fatalf("default codex-api-key should still inject image_generation; body=%s", got)
+		if got := runCodexCaptureRequest(t, "http", true, cfg, defaultKeyAuth, "gpt-5.4", chatPayload); payloadHasImageGenerationTool(got) {
+			t.Fatalf("default codex-api-key must not inject image_generation; body=%s", got)
 		}
 
-		// Official OAuth credential in the same pool still injects even when sharing base_url.
 		oauthAuth := &cliproxyauth.Auth{
 			ID:       "official-oauth",
 			Provider: "codex",
@@ -255,8 +253,8 @@ func TestCodexPerCredentialDisableImageGeneration_MixedInstanceAndModes(t *testi
 				"account_id":   "acct-1",
 			},
 		}
-		if got := runCodexCaptureRequest(t, "http", true, cfg, oauthAuth, "gpt-5.4", chatPayload); !payloadHasImageGenerationTool(got) {
-			t.Fatalf("official Codex OAuth credential should still inject image_generation; body=%s", got)
+		if got := runCodexCaptureRequest(t, "http", true, cfg, oauthAuth, "gpt-5.4", chatPayload); payloadHasImageGenerationTool(got) {
+			t.Fatalf("official Codex OAuth credential must not inject image_generation; body=%s", got)
 		}
 	})
 

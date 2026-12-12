@@ -16,6 +16,12 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+func testPrivateID(value string) string {
+	h := http.Header{"Session-Id": {value}}
+	helps.ProtectCodexHeaders(h)
+	return h.Get("Session-Id")
+}
+
 func TestCodexExecutorCacheHelper_OpenAIChatCompletions_StablePromptCacheKeyFromAPIKey(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(recorder)
@@ -42,7 +48,7 @@ func TestCodexExecutorCacheHelper_OpenAIChatCompletions_StablePromptCacheKeyFrom
 
 	expectedKey := uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:test-api-key")).String()
 	gotKey := ojson.GetBytes(body, "prompt_cache_key").String()
-	if gotKey != expectedKey {
+	if gotKey != testPrivateID(expectedKey) {
 		t.Fatalf("prompt_cache_key = %q, want %q", gotKey, expectedKey)
 	}
 	if gotConversation := httpReq.Header.Get("Conversation_id"); gotConversation != "" {
@@ -64,7 +70,7 @@ func TestCodexExecutorCacheHelper_OpenAIChatCompletions_StablePromptCacheKeyFrom
 		t.Fatalf("read request body (second call): %v", errRead2)
 	}
 	gotKey2 := ojson.GetBytes(body2, "prompt_cache_key").String()
-	if gotKey2 != expectedKey {
+	if gotKey2 != testPrivateID(expectedKey) {
 		t.Fatalf("prompt_cache_key (second call) = %q, want %q", gotKey2, expectedKey)
 	}
 }
@@ -84,7 +90,7 @@ func TestCodexExecutorCacheHelper_UsesDerivedSessionUUID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cacheHelper error: %v", err)
 	}
-	if got := ojson.GetBytes(body, "prompt_cache_key").String(); got != expectedKey {
+	if got := ojson.GetBytes(body, "prompt_cache_key").String(); got != testPrivateID(expectedKey) {
 		t.Fatalf("prompt_cache_key = %q, want %q", got, expectedKey)
 	}
 	if got := httpReq.Header.Get("Session-Id"); got != expectedKey {
@@ -142,10 +148,10 @@ func TestCodexExecutorCacheHelper_ClaudeUsesClaudeCodeSessionID(t *testing.T) {
 	if secondKey != firstKey {
 		t.Fatalf("same Claude Code session_id produced different prompt_cache_key: first=%q second=%q", firstKey, secondKey)
 	}
-	if gotSession := firstHTTPReq.Header["Session-Id"]; len(gotSession) != 1 || gotSession[0] != firstKey {
+	if gotSession := firstHTTPReq.Header["Session-Id"]; len(gotSession) != 1 || testPrivateID(gotSession[0]) != firstKey {
 		t.Fatalf("first Session-Id = %#v, want [%q]", gotSession, firstKey)
 	}
-	if gotSession := secondHTTPReq.Header["Session-Id"]; len(gotSession) != 1 || gotSession[0] != firstKey {
+	if gotSession := secondHTTPReq.Header["Session-Id"]; len(gotSession) != 1 || testPrivateID(gotSession[0]) != firstKey {
 		t.Fatalf("second Session-Id = %#v, want [%q]", gotSession, firstKey)
 	}
 }
@@ -291,7 +297,7 @@ func TestCodexExecutorCacheHelper_ClaudeAgentScopeUsesResolvedModelAcrossHTTPAnd
 	if errWebsocket != nil {
 		t.Fatalf("websocket prompt cache error: %v", errWebsocket)
 	}
-	if websocketKey := ojson.GetBytes(websocketBody, "prompt_cache_key").String(); websocketKey != childKey {
+	if websocketKey := ojson.GetBytes(websocketBody, "prompt_cache_key").String(); testPrivateID(websocketKey) != childKey {
 		t.Fatalf("HTTP/WebSocket prompt keys differ: http=%q websocket=%q", childKey, websocketKey)
 	}
 }

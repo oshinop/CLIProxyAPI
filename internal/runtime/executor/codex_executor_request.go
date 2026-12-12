@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	codexUserAgent             = "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
-	codexOriginator            = "codex-tui"
+	codexUserAgent             = helps.CodexProxyIdentity
+	codexOriginator            = helps.CodexProxyIdentity
 	codexDefaultImageToolModel = "gpt-image-2"
 	codexResponsesLiteHeader   = "X-OpenAI-Internal-Codex-Responses-Lite"
 )
@@ -205,6 +205,9 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if !helps.IsCodexClientPayload(cliproxyexecutor.Options{SourceFormat: from, Headers: headers}) {
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
+	if errPrivate := helps.ProtectCodexPayload(doc); errPrivate != nil {
+		return nil, nil, errPrivate
+	}
 	helps.FinalizePayloadDoc(ctx, doc)
 	var rawJSON []byte
 	if doc != nil {
@@ -332,7 +335,7 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 }
 
 // doCodexRequest retries a rejected zstd body once without rerunning payload rules.
-func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, prepareHeaders func(*http.Request), responseReady func(*http.Response)) (*http.Response, error) {
+func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, responseReady func(*http.Response)) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
 	resp, errDo := client.Do(req)
@@ -357,7 +360,6 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	}
 	plainReq.Header = req.Header.Clone()
 	plainReq.Header.Del("Content-Encoding")
-	prepareHeaders(plainReq)
 	alignCodexContentEncoding(plainReq)
 	resp, errDo = client.Do(plainReq)
 	if errDo != nil {
@@ -730,23 +732,21 @@ func normalizeCodexInstructions(body []byte, nativeRequest ...bool) []byte {
 	return doc.Bytes()
 }
 
-func normalizeCodexClientTools(doc *ojson.Doc, cfg *config.Config, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, model string, allowImages, websocket bool) {
-	if helps.IsCodexClientPayload(opts) {
-		return
+func normalizeCodexClientTools(doc *ojson.Doc, cfg *config.Config, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, model string, allowImages bool) {
+	if instructions := doc.Get("instructions"); instructions.Exists() && instructions.Type == ojson.Null && !helps.IsCodexClientPayload(opts) && !isCodexResponsesLiteRequestDoc(doc, opts.Headers) {
+		_ = doc.Set("instructions", "")
 	}
-	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
-	if allowImages && helps.ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff {
-		ensureImageGenerationToolDoc(doc, model, auth, opts.Headers)
-		if !codexAuthUsesAPIKey(auth) {
+	if allowImages {
+		if mode, explicit := helps.ResolveCodexCredentialDisableImageGenerationMode(cfg, auth); explicit && mode == config.DisableImageGenerationOff {
+			ensureImageGenerationToolDoc(doc, model, auth, opts.Headers)
+		}
+		if !codexAuthUsesAPIKey(auth) && !helps.IsCodexClientPayload(opts) && helps.ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff {
 			normalizeCodexImageGenerationToolsDoc(doc)
 		}
 	}
-	if websocket {
-		normalizeCodexWebsocketParallelToolCallsDoc(doc, opts.Headers)
-	} else {
-		normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
+	if isCodexResponsesLiteRequestDoc(doc, opts.Headers) {
+		helps.SetBoolIfDifferentDoc(doc, "parallel_tool_calls", false)
 	}
-	helps.NormalizeCodexToolSchemasDoc(doc)
 }
 
 func normalizeCodexInstructionsDoc(doc *ojson.Doc, nativeRequest ...bool) bool {
@@ -770,80 +770,6 @@ func isCodexResponsesLiteModel(model string) bool {
 
 var imageGenToolJSON = []byte(`{"type":"image_generation","output_format":"png"}`)
 var imageGenToolArrayJSON = []byte(`[{"type":"image_generation","output_format":"png"}]`)
-var webSearchToolJSON = []byte(`{"type":"web_search"}`)
-var webSearchToolArrayJSON = []byte(`[{"type":"web_search"}]`)
-
-func isCodexWebSearchToolType(toolType string) bool {
-	switch strings.TrimSpace(toolType) {
-	case "web_search", "web_search_preview", "web_search_preview_2025_03_11":
-		return true
-	default:
-		return false
-	}
-}
-
-// ensureWebSearchToolForHistory reconciles replayed web_search_call input items
-// with the request's tool declarations so upstream Codex does not fail with
-// "response protection is unavailable". Standard Responses requests receive a
-// {"type":"web_search"} tool declaration when missing, while Responses Lite
-// requests (which omit top-level hosted tools) strip the replayed search items.
-func ensureWebSearchToolForHistory(body []byte, headers http.Header) []byte {
-	if !bytes.Contains(body, []byte("web_search_call")) {
-		return body
-	}
-	doc := ojson.NewDoc(body)
-	if !ensureWebSearchToolForHistoryDoc(doc, headers) {
-		return body
-	}
-	return doc.Bytes()
-}
-
-func ensureWebSearchToolForHistoryDoc(doc *ojson.Doc, headers http.Header) bool {
-	if doc == nil {
-		return false
-	}
-	input := doc.Get("input")
-	if !input.IsArray() || !strings.Contains(input.Raw, "web_search_call") {
-		return false
-	}
-	hasWebSearchCall := false
-	input.ForEach(func(_, item ojson.Result) bool {
-		if strings.TrimSpace(item.Get("type").String()) == "web_search_call" {
-			hasWebSearchCall = true
-			return false
-		}
-		return true
-	})
-	if !hasWebSearchCall {
-		return false
-	}
-
-	tools := doc.Get("tools")
-	if tools.IsArray() {
-		for _, t := range tools.Array() {
-			if isCodexWebSearchToolType(t.Get("type").String()) {
-				return false
-			}
-		}
-	}
-
-	if isCodexResponsesLiteRequestDoc(doc, headers) {
-		items := input.Array()
-		rebuilt := make([]string, 0, len(items))
-		for _, item := range items {
-			if strings.TrimSpace(item.Get("type").String()) == "web_search_call" {
-				continue
-			}
-			rebuilt = append(rebuilt, item.Raw)
-		}
-		return doc.SetRawBytes("input", []byte("["+strings.Join(rebuilt, ",")+"]")) == nil
-	}
-
-	if !tools.Exists() || !tools.IsArray() {
-		return doc.SetRawBytes("tools", webSearchToolArrayJSON) == nil
-	}
-	return doc.SetRawBytes("tools.-1", webSearchToolJSON) == nil
-}
 
 func isCodexFreePlanAuth(auth *cliproxyauth.Auth) bool {
 	if auth == nil || auth.Attributes == nil {

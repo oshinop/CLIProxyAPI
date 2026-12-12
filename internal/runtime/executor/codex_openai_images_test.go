@@ -264,14 +264,8 @@ func TestCodexExecutorDirectOpenAIImageGenerationUsesImagesEndpoint(t *testing.T
 	if gotUA != codexUserAgent {
 		t.Fatalf("User-Agent = %q, want codex default %q", gotUA, codexUserAgent)
 	}
-	if gotVersion != "0.135.0" {
-		t.Fatalf("Version = %q, want %q", gotVersion, "0.135.0")
-	}
-	if gotTurnMetadata != `{"turn_id":"turn-1"}` {
-		t.Fatalf("X-Codex-Turn-Metadata = %q, want %q", gotTurnMetadata, `{"turn_id":"turn-1"}`)
-	}
-	if gotClientRequestID != "client-request-1" {
-		t.Fatalf("X-Client-Request-Id = %q, want %q", gotClientRequestID, "client-request-1")
+	if gotVersion != "" || gotClientRequestID != testPrivateID("client-request-1") || ojson.Get(gotTurnMetadata, "turn_id").String() != testPrivateID("turn-1") {
+		t.Fatal("client identity was not isolated")
 	}
 	if gotOriginator != codexOriginator {
 		t.Fatalf("Originator = %q, want %q", gotOriginator, codexOriginator)

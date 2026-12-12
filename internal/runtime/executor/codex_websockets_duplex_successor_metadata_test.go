@@ -169,6 +169,7 @@ func TestCodexDuplexAutomaticSuccessorMetadata(t *testing.T) {
 					if id == "middle" {
 						want = "middle-key"
 					}
+					want = testPrivateID(want)
 					if got := ojson.GetBytes(chunk.Payload, "response.prompt_cache_key").String(); got != want {
 						t.Errorf("%s %s settings = %q, want %q", event, id, got, want)
 					}

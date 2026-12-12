@@ -64,7 +64,7 @@ func TestPayloadBarrierCodexImageFilter(t *testing.T) {
 					if transport == "websocket" {
 						executor = NewCodexWebsocketsExecutor(cfg)
 					}
-					auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{"api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
+					auth := &cliproxyauth.Auth{ID: t.Name(), Provider: "codex", Attributes: map[string]string{cliproxyauth.AttributeCodexDisableImageGeneration: "false", "api_key": "test", "base_url": server.URL, "plan_type": "pro"}}
 					req := cliproxyexecutor.Request{Model: model, Payload: []byte(`{"input":"hello","prompt_cache_key":"injected-cache"}`)}
 					opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 					if stream {

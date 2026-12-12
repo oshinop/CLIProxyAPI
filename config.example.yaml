@@ -483,7 +483,7 @@ upstream:
     # Enable permessage-deflate compression on Codex WebSocket connections
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true
-    # Disable forcing the official Codex User-Agent and Originator headers on HTTP/SSE and WebSocket requests.
+    # Codex Responses identifies the proxy as CLIProxyAPI and protects client IDs even when this setting is true.
     disable-codex-cloaking: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
@@ -835,7 +835,7 @@ upstream:
 #     - name: codex-1
 #       prefix: "test" # optional: require calls like "test/gpt-5-codex" to target this credential
 #       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
-#       disable-image-generation: "chat" # optional override (false, true, "chat", "passthrough"); omit to inherit global multimedia.disable-image-generation (also supported per key)
+#       disable-image-generation: "chat" # Set false explicitly on a Codex credential to add the image tool on eligible models. Omit to keep the client tool list subject to global restrictions.
 #       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
 #       request-scoped-errors: # optional: custom rules to classify upstream errors by status and body patterns
 #         - status: 400
@@ -886,7 +886,7 @@ upstream:
 #           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
 #           # connection-pool:                # optional: per-key override of the group pool setting
 #           #   enabled: false                # opt this key out while the group stays pooled
-#           disable-codex-cloaking: false # optional: true disables cloaking; OAuth provider settings do not apply here
+#           disable-codex-cloaking: false # Client identity protection also applies to per-key overrides.
 #           alpha-search: false # optional: allow this key to serve /v1/alpha/search via base-url + /alpha/search
 #           websockets: false # optional: use the Codex upstream WebSocket transport
 #

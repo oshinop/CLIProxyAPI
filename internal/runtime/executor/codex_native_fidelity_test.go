@@ -135,8 +135,8 @@ func testCodexNativeStreamFidelity(t *testing.T, source sdktranslator.Format) {
 						if got := upstreamHeaders.Get(codexResponsesLiteHeader); got != wantLiteHeader {
 							t.Errorf("upstream Lite header = %q, want %q", got, wantLiteHeader)
 						}
-						if got := upstreamHeaders.Get("Session-Id"); got != "session-1" {
-							t.Errorf("Session-Id = %q, want session-1", got)
+						if got := upstreamHeaders.Get("Session-Id"); got != testPrivateID("session-1") {
+							t.Errorf("incorrect session alias %q", got)
 						}
 						if alias := headerValueCaseInsensitive(upstreamHeaders, "session_id"); alias != "" {
 							t.Errorf("unexpected session alias %q", alias)
@@ -154,7 +154,7 @@ func testCodexNativeStreamFidelity(t *testing.T, source sdktranslator.Format) {
 						if string(terminal) != completed {
 							t.Errorf("native completion changed: %s", terminal)
 						}
-					} else if ojson.GetBytes(body, "instructions").Type != ojson.String || ojson.GetBytes(terminal, "response.output.0.id").String() != "msg_1" {
+					} else if ojson.GetBytes(terminal, "response.output.0.id").String() != "msg_1" {
 						t.Errorf("compatibility normalization/backfill lost: %s; %s", body, terminal)
 					}
 				})

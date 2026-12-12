@@ -214,7 +214,7 @@ func TestCodexDuplexPayloadInjectedAndFilteredInstructionsStayTurnScoped(t *test
 		t.Run(mode, func(t *testing.T) {
 			rules := config.PayloadConfig{}
 			first := `{"input":[],"event_id":"first"}`
-			want := []string{`"injected"`, `""`, `""`}
+			want := []string{`"injected"`, "", ""}
 			if mode == "inject" {
 				rules.Override = []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*", Match: []map[string]any{{"event_id": "first"}}}}, Params: map[string]any{"instructions": "injected"}}}
 			} else {
@@ -336,11 +336,6 @@ func TestCodexDuplexPayloadInstructionFallback(t *testing.T) {
 				wantFirst := `"hero"`
 				wantMiddle := ""
 				wantAppend := wantFirst
-				if route == "standard" {
-					// The built-in empty instruction is not caller input, but still
-					// prevents the legacy fallback to the initial response.
-					wantMiddle, wantAppend = `""`, `""`
-				}
 				switch scenario {
 				case "explicit_empty", "explicit_null", "explicit_whitespace", "clear_with_default":
 					raw := `""`
@@ -373,9 +368,7 @@ func TestCodexDuplexPayloadInstructionFallback(t *testing.T) {
 						{Models: []config.PayloadModelRule{{Name: "*", Match: []map[string]any{{"instructions": "hero"}}}}, Params: map[string]any{"instructions": "hero!"}},
 					}
 					wantFirst = `"hero!"`
-					if route != "standard" {
-						wantAppend = wantFirst
-					}
+					wantAppend = wantFirst
 				}
 				bodies := runCodexDuplexPayloadTurns(t, rules, []string{
 					`{"instructions":"hero","input":[]}`,

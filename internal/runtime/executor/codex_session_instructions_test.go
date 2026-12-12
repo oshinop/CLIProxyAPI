@@ -74,8 +74,8 @@ func TestCodexSessionInstructionsHTTP(t *testing.T) {
 				if body.Get("input.0.content.0.text").String() != tc.baseline || body.Get("input.#").Int() != int64(tc.count) || body.Get("instructions").String() != tc.instructions || body.Get("client_metadata.cpa_session_instructions").Exists() {
 					t.Fatalf("turn %d: unexpected upstream request: %s", i, body.Bytes())
 				}
-				if i == 0 && body.Get("client_metadata.other").String() != "keep" {
-					t.Fatal("unrelated client metadata was removed")
+				if i == 0 && body.Get("client_metadata.other").Exists() {
+					t.Fatal("private client metadata leaked")
 				}
 			}
 			req := core.Request{Model: "gpt-5.4", Payload: []byte(`{"instructions":"B","input":[],"client_metadata":{"cpa_session_instructions":"reuse"}}`)}

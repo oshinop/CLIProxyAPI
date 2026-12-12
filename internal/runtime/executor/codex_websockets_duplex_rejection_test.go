@@ -117,13 +117,14 @@ func TestCodexDuplexRejectedCreateMetadata(t *testing.T) {
 					if activeFailure {
 						want = "first-key"
 					}
+					want = testPrivateID(want)
 					if got := ojson.GetBytes(chunk.Payload, "response.prompt_cache_key").String(); got != want {
 						t.Errorf("failure metadata = %q, want %q", got, want)
 					}
 				}
 				if kind == "response.completed" && id == "good" {
 					completed = true
-					if got := ojson.GetBytes(chunk.Payload, "response.prompt_cache_key").String(); got != "good-key" {
+					if got := ojson.GetBytes(chunk.Payload, "response.prompt_cache_key").String(); got != testPrivateID("good-key") {
 						t.Errorf("success consumed another create's metadata: %q", got)
 					}
 					cancel()

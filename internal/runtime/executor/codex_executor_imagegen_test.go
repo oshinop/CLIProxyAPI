@@ -756,6 +756,9 @@ func TestCodexExecutorStandardResponsesInjectsImageGenerationWithoutReasoningAnd
 						"base_url":  server.URL,
 						"plan_type": "pro",
 					}
+					if cfg.DisableImageGeneration == config.DisableImageGenerationOff {
+						attrs[cliproxyauth.AttributeCodexDisableImageGeneration] = "false"
+					}
 					for k, v := range tc.authAttrs {
 						attrs[k] = v
 					}

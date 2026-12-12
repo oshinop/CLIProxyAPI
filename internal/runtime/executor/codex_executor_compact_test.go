@@ -22,7 +22,7 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
-func TestCodexExecutorCompactAddsDefaultInstructionsWithoutInjectingImageTool(t *testing.T) {
+func TestCodexExecutorCompactPreservesMissingInstructionsWithoutInjectingImageTool(t *testing.T) {
 	cases := []struct {
 		name    string
 		payload string
@@ -70,8 +70,8 @@ func TestCodexExecutorCompactAddsDefaultInstructionsWithoutInjectingImageTool(t 
 			if gotPath != "/responses/compact" {
 				t.Fatalf("path = %q, want %q", gotPath, "/responses/compact")
 			}
-			if instructions := ojson.GetBytes(gotBody, "instructions"); instructions.Type != ojson.String || instructions.String() != "" {
-				t.Fatalf("instructions = %s, want empty string; body=%s", instructions.Raw, gotBody)
+			if got := ojson.GetBytes(gotBody, "instructions"); got.Exists() != ojson.Get(tc.payload, "instructions").Exists() || (got.Exists() && (got.Type != ojson.String || got.String() != "")) {
+				t.Fatalf("unexpected instructions for %s: %s", tc.name, got.Raw)
 			}
 			if ojson.GetBytes(gotBody, "tools").Exists() {
 				t.Fatalf("compact request injected image_generation tool: %s", gotBody)
@@ -164,7 +164,7 @@ func TestCodexExecutorCompactUseSIWCAppliesSIWCRulesBeforePayloadFinalizer(t *te
 	}
 }
 
-func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770(t *testing.T) {
+func TestCodexExecutorReplayedWebSearchCallHistoryPreservesExplicitTools_Issue6770(t *testing.T) {
 	hasWebSearchCallInInput := func(body []byte) bool {
 		for _, item := range ojson.GetBytes(body, "input").Array() {
 			if item.Get("type").String() == "web_search_call" {
@@ -183,9 +183,10 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		return count
 	}
 
+	searchRules := config.PayloadConfig{OverrideRaw: []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: map[string]any{"tools": `[{"type":"web_search"}]`}}}}
 	compactionPayloadWithEmptyTools := `{"model":"gpt-6.1-sol","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"search docs"}]},{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"openai responses web search"}},{"id":"ws_2","type":"web_search_call","status":"completed","action":{"type":"open_page","url":"https://platform.openai.com/docs"}},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Found docs."}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarize conversation"}]}],"tools":[],"tool_choice":"auto"}`
 
-	t.Run("ExecuteStream with empty tools injects web_search and avoids 502 response protection error", func(t *testing.T) {
+	t.Run("ExecuteStream with empty tools uses configured web_search and avoids 502 response protection error", func(t *testing.T) {
 		var gotBody []byte
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
@@ -199,7 +200,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}))
 		defer server.Close()
 
-		executor := NewCodexExecutor(&config.Config{Codex: config.CodexConfig{StreamBootstrapBuffering: true}})
+		executor := NewCodexExecutor(&config.Config{Payload: searchRules, Codex: config.CodexConfig{StreamBootstrapBuffering: true}})
 		auth := &cliproxyauth.Auth{
 			Provider: "codex",
 			Attributes: map[string]string{
@@ -229,7 +230,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}
 	})
 
-	t.Run("Execute non-stream with image generation disabled still injects web_search", func(t *testing.T) {
+	t.Run("Execute non-stream with image generation disabled still uses configured web_search", func(t *testing.T) {
 		var gotBody []byte
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
@@ -243,7 +244,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}))
 		defer server.Close()
 
-		executor := NewCodexExecutor(&config.Config{SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
+		executor := NewCodexExecutor(&config.Config{Payload: searchRules, SDKConfig: config.SDKConfig{DisableImageGeneration: config.DisableImageGenerationAll}})
 		auth := &cliproxyauth.Auth{
 			Provider: "codex",
 			Attributes: map[string]string{
@@ -269,7 +270,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}
 	})
 
-	t.Run("Execute compact endpoint injects web_search when input replays web_search_call", func(t *testing.T) {
+	t.Run("Execute compact endpoint uses configured web_search when input replays web_search_call", func(t *testing.T) {
 		var gotBody []byte
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
@@ -284,7 +285,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}))
 		defer server.Close()
 
-		executor := NewCodexExecutor(&config.Config{})
+		executor := NewCodexExecutor(&config.Config{Payload: searchRules})
 		auth := &cliproxyauth.Auth{
 			Provider: "codex",
 			Attributes: map[string]string{
@@ -309,8 +310,8 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}
 	})
 
-	t.Run("prepareCodexWebsocketStream injects web_search when input replays web_search_call", func(t *testing.T) {
-		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
+	t.Run("prepareCodexWebsocketStream uses configured web_search when input replays web_search_call", func(t *testing.T) {
+		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{Payload: searchRules})
 		auth := &cliproxyauth.Auth{
 			Provider: "codex",
 			Attributes: map[string]string{
@@ -362,7 +363,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		}
 	})
 
-	t.Run("Responses Lite request strips replayed web_search_call items without injecting top-level tools", func(t *testing.T) {
+	t.Run("Responses Lite request preserves replayed web_search_call items without injecting top-level tools", func(t *testing.T) {
 		litePayload := `{"model":"gpt-6.1-sol","input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"functions","description":"","tools":[{"type":"custom","name":"exec"}]}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"search"}]},{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"q"}},{"id":"rs_1","type":"reasoning","summary":[]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]},{"type":"compaction_trigger"}],"client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"}}`
 		wsExecutor := NewCodexWebsocketsExecutor(&config.Config{})
 		auth := &cliproxyauth.Auth{
@@ -389,16 +390,16 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 		if ojson.GetBytes(prepared.clientBody, "tools").Exists() {
 			t.Fatalf("Responses Lite request must not inject top-level tools: %s", prepared.clientBody)
 		}
-		if hasWebSearchCallInInput(prepared.clientBody) {
-			t.Fatalf("Responses Lite request must strip replayed web_search_call items: %s", prepared.clientBody)
+		if !hasWebSearchCallInInput(prepared.clientBody) {
+			t.Fatalf("Responses Lite request must preserve replayed web_search_call items: %s", prepared.clientBody)
 		}
 		inputItems := ojson.GetBytes(prepared.clientBody, "input").Array()
-		if len(inputItems) != 5 {
-			t.Fatalf("input len = %d, want 5; body=%s", len(inputItems), prepared.clientBody)
+		if len(inputItems) != 6 {
+			t.Fatalf("input len = %d, want 6; body=%s", len(inputItems), prepared.clientBody)
 		}
 	})
 
-	t.Run("PayloadFinalizer runs after ensureWebSearchToolForHistory", func(t *testing.T) {
+	t.Run("PayloadFinalizer filters explicit tool list", func(t *testing.T) {
 		var gotBody []byte
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
@@ -440,7 +441,7 @@ func TestCodexExecutorReplayedWebSearchCallHistoryEnsuresWebSearchTool_Issue6770
 			t.Fatalf("Execute() error = %v", err)
 		}
 		if ojson.GetBytes(gotBody, "tools").Exists() {
-			t.Fatalf("expected user payload filter rule to remove tools after built-in injection, got body=%s", gotBody)
+			t.Fatalf("expected user payload filter rule to remove tools, got body=%s", gotBody)
 		}
 	})
 }

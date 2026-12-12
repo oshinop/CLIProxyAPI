@@ -256,7 +256,7 @@ func TestCodexWebsocketsExecuteUseSIWCStripsConfigurationUpdates(t *testing.T) {
 	select {
 	case gotBody := <-captured:
 		assertCodexSIWCUpdateStripped(t, gotBody, "high")
-		if cacheKey := ojson.GetBytes(gotBody, "prompt_cache_key").String(); cacheKey != codexSIWCUpdatePromptCacheKey {
+		if cacheKey := ojson.GetBytes(gotBody, "prompt_cache_key").String(); cacheKey != testPrivateID(codexSIWCUpdatePromptCacheKey) {
 			t.Fatalf("prompt_cache_key = %q, want %q; body=%s", cacheKey, codexSIWCUpdatePromptCacheKey, gotBody)
 		}
 	case <-time.After(5 * time.Second):
