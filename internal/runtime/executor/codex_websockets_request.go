@@ -149,6 +149,8 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	misc.EnsureHeader(headers, ginHeaders, "x-client-request-id", "")
 	misc.EnsureHeader(headers, ginHeaders, "x-codex-window-id", "")
 	misc.EnsureHeader(headers, ginHeaders, "thread-id", "")
+	misc.EnsureHeader(headers, ginHeaders, "X-Openai-Subagent", "")
+	misc.EnsureHeader(headers, ginHeaders, "X-Codex-Parent-Thread-Id", "")
 	ensureMultiValueHeader(headers, ginHeaders, "x-codex-exclude")
 	ensureMultiValueHeader(headers, ginHeaders, "x-codex-exclude-stream-fields")
 	misc.EnsureHeader(headers, ginHeaders, "x-responsesapi-include-timing-metrics", "")

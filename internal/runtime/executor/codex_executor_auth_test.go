@@ -1467,11 +1467,11 @@ func TestCodexExecutorCodexClientIgnoresUseSIWC(t *testing.T) {
 			if got := gotHeaders.Get("X-Codex-Routing-Hint"); got != "model=gpt-5.4;tier=priority" {
 				t.Fatalf("X-Codex-Routing-Hint = %q, want model=gpt-5.4;tier=priority", got)
 			}
-			if _, hasTools := gotBody["tools"]; !hasTools {
-				t.Fatalf("non-SIWC Codex client request should inject image_generation tool, got tools=%#v", gotBody["tools"])
+			if _, hasTools := gotBody["tools"]; hasTools {
+				t.Fatalf("native Codex request gained tools: %#v", gotBody["tools"])
 			}
-			if _, hasInstructions := gotBody["instructions"]; !hasInstructions {
-				t.Fatalf("non-SIWC Codex client request should normalize instructions, got %#v", gotBody["instructions"])
+			if _, hasInstructions := gotBody["instructions"]; hasInstructions {
+				t.Fatalf("native Codex request gained instructions: %#v", gotBody["instructions"])
 			}
 			if gotBody["service_tier"] != "priority" {
 				t.Fatalf("PayloadFinalizer override missing: service_tier=%v", gotBody["service_tier"])

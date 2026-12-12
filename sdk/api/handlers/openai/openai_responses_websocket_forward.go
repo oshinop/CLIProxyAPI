@@ -24,6 +24,7 @@ import (
 )
 
 type responsesWebsocketForwardOptions struct {
+	upstreamHeaders          http.Header
 	preserveCompletionOutput func() bool
 	duplexStream             func() bool
 	toolCacheTurn            *responsesWebsocketToolCacheTurn
@@ -250,6 +251,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					(eventType == "response.metadata" && !isCodexResponsesClientRequest(c)) {
 					continue
 				}
+				if eventType == "response.metadata" {
+					opts.upstreamHeaders = nil
+				}
 				if eventType == "response.created" {
 					responseStarted = true
 					markDownstreamCommitted()
@@ -367,6 +371,21 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					opts.localInterrupt.deactivate()
 				}
 				markDownstreamCommitted()
+				if eventType == "response.created" && opts.upstreamHeaders != nil && isCodexResponsesClientRequest(c) && opts.preserveCompletionOutput != nil && opts.preserveCompletionOutput() {
+					metadata := ojson.NewDocString(`{"type":"response.metadata","headers":{}}`)
+					for _, key := range []string{"x-codex-turn-state", "x-models-etag"} {
+						if value := opts.upstreamHeaders.Get(key); value != "" {
+							_ = metadata.Set("headers."+key, value)
+						}
+					}
+					if metadata.Get("headers").Raw != "{}" {
+						if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, metadata.Bytes(), time.Now()); errWrite != nil {
+							cancel(errWrite)
+							return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, errWrite
+						}
+					}
+					opts.upstreamHeaders = nil
+				}
 				if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, payloads[i], time.Now()); errWrite != nil {
 					log.Warnf(
 						"responses websocket: downstream_out write failed id=%s event=%s error=%v",

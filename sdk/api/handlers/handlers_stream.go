@@ -913,6 +913,12 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 	}
 
 	upstreamHeaders := downstreamHeadersAfterInterceptors(baseStreamHeaders, rawStreamHeaders, passthroughHeadersEnabled)
+	if !passthroughHeadersEnabled {
+		if safe := codexResponseHeaders(rawStreamHeaders, providers, opts); len(safe) > 0 {
+			maps.Copy(safe, upstreamHeaders)
+			upstreamHeaders = safe
+		}
+	}
 	if upstreamHeaders == nil && (passthroughHeadersEnabled || streamInterceptorsActive) {
 		upstreamHeaders = make(http.Header)
 	}

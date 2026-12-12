@@ -202,7 +202,9 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if cache.ID != "" {
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cache.ID)
 	}
-	helps.SanitizeCodexInputItemIDsDoc(doc)
+	if !helps.IsCodexClientPayload(cliproxyexecutor.Options{SourceFormat: from, Headers: headers}) {
+		helps.SanitizeCodexInputItemIDsDoc(doc)
+	}
 	helps.FinalizePayloadDoc(ctx, doc)
 	var rawJSON []byte
 	if doc != nil {
@@ -595,6 +597,8 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Window-Id", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "Thread-Id", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "Session-Id", "")
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Subagent", "")
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Parent-Thread-Id", "")
 	ensureMultiValueHeader(r.Header, ginHeaders, "X-Codex-Exclude")
 	ensureMultiValueHeader(r.Header, ginHeaders, "X-Codex-Exclude-Stream-Fields")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
@@ -724,6 +728,25 @@ func normalizeCodexInstructions(body []byte, nativeRequest ...bool) []byte {
 		return body
 	}
 	return doc.Bytes()
+}
+
+func normalizeCodexClientTools(doc *ojson.Doc, cfg *config.Config, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, model string, allowImages, websocket bool) {
+	if helps.IsCodexClientPayload(opts) {
+		return
+	}
+	ensureWebSearchToolForHistoryDoc(doc, opts.Headers)
+	if allowImages && helps.ResolveCodexDisableImageGenerationMode(cfg, auth) == config.DisableImageGenerationOff {
+		ensureImageGenerationToolDoc(doc, model, auth, opts.Headers)
+		if !codexAuthUsesAPIKey(auth) {
+			normalizeCodexImageGenerationToolsDoc(doc)
+		}
+	}
+	if websocket {
+		normalizeCodexWebsocketParallelToolCallsDoc(doc, opts.Headers)
+	} else {
+		normalizeCodexParallelToolCallsDoc(doc, opts.Headers)
+	}
+	helps.NormalizeCodexToolSchemasDoc(doc)
 }
 
 func normalizeCodexInstructionsDoc(doc *ojson.Doc, nativeRequest ...bool) bool {

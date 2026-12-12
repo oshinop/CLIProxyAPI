@@ -3,7 +3,37 @@ package handlers
 import (
 	"net/http"
 	"testing"
+
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
+
+func TestCodexResponseHeadersScopedToNativeResponses(t *testing.T) {
+	src := http.Header{"X-Codex-Turn-State": {"turn"}, "X-Models-Etag": {"catalog"}, "Chatgpt-Account-Id": {"account"}, "X-Codex-Primary-Used-Percent": {"42"}}
+	opts := coreexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Headers: http.Header{"User-Agent": {"codex-tui/0.154.0"}}}
+	providers := []string{"codex"}
+	if got := codexResponseHeaders(src, providers, opts); len(got) != 2 || got.Get("X-Codex-Turn-State") != "turn" || got.Get("X-Models-Etag") != "catalog" {
+		t.Fatalf("native metadata: %v", got)
+	}
+	src.Set("Connection", "x-codex-turn-state")
+	if got := codexResponseHeaders(src, providers, opts); len(got) != 1 || got.Get("X-Models-Etag") != "catalog" {
+		t.Fatalf("connection-scoped metadata: %v", got)
+	}
+	for _, group := range [][]string{{"other"}, {"codex", "other"}} {
+		if got := codexResponseHeaders(src, group, opts); len(got) != 0 {
+			t.Fatalf("unexpected metadata for %v: %v", group, got)
+		}
+	}
+	opts.ResponseFormat = sdktranslator.FormatClaude
+	if got := codexResponseHeaders(src, providers, opts); len(got) != 0 {
+		t.Fatalf("metadata on translated response: %v", got)
+	}
+	opts.ResponseFormat = sdktranslator.FormatOpenAIResponse
+	opts.Headers = nil
+	if got := codexResponseHeaders(src, providers, opts); len(got) != 0 {
+		t.Fatalf("metadata on generic response: %v", got)
+	}
+}
 
 func TestFilterUpstreamHeaders_RemovesConnectionScopedHeaders(t *testing.T) {
 	src := http.Header{}

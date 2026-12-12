@@ -25,6 +25,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -1315,27 +1316,8 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	}
 }
 
-// isCodexResponsesClientRequest reports whether the request originates from a Codex client,
-// including launches with a custom originator that still send Codex-specific headers.
 func isCodexResponsesClientRequest(c *gin.Context) bool {
-	if c == nil || c.Request == nil {
-		return false
-	}
-	if multiagentv2.IsCodexClientUserAgent(c.GetHeader("User-Agent")) {
-		return true
-	}
-
-	switch originator := strings.ToLower(strings.TrimSpace(c.GetHeader("Originator"))); originator {
-	case "codex desktop", "codex-tui", "codex_cli_rs":
-		return true
-	default:
-		if strings.HasPrefix(originator, "codex desktop/") || strings.HasPrefix(originator, "codex-tui/") || strings.HasPrefix(originator, "codex_cli_rs/") {
-			return true
-		}
-	}
-
-	return strings.TrimSpace(c.GetHeader("X-Codex-Window-Id")) != "" ||
-		strings.TrimSpace(c.GetHeader("X-Codex-Turn-Metadata")) != ""
+	return c != nil && c.Request != nil && helps.IsCodexResponsesClient(c.Request.Header)
 }
 
 const (

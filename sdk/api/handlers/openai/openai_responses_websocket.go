@@ -1193,7 +1193,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			lastAttemptedAuthID = pinnedAuthID
 			attemptedUpstreamMode = responsesWebsocketUpstreamModeUnknown
 			selectedAuthObserved = false
-			nativeRequest := util.IsCodexResponsesLiteRequest(payload, c.Request.Header)
+			nativeRequest := isCodexResponsesClientRequest(c) || util.IsCodexResponsesLiteRequest(payload, c.Request.Header)
 			preserveNativeOutput.Store(false)
 			codexDuplexStream.Store(false)
 			pinnedAuthAttempted = false
@@ -1296,14 +1296,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				cliCtx = handlers.WithExcludedAuthIDs(cliCtx, excludedAuthIDs)
 			}
 			activeTurnDisconnect.Store(turnDisconnectState)
-			var dataChan <-chan []byte
-			var errChan <-chan *interfaces.ErrorMessage
 			if h != nil && h.HasSchedulerContinuity() {
 				cliCtx = cliproxyexecutor.WithContinuityWaitObserver(cliCtx, responsesWebsocketContinuityObserver{setActive: setContinuityWaitActive})
-				dataChan, _, errChan = h.ExecuteStreamWithAuthManager(cliCtx, h.HandlerType(), modelName, requestJSON, "")
-			} else {
-				dataChan, _, errChan = h.ExecuteStreamWithAuthManager(cliCtx, h.HandlerType(), modelName, requestJSON, "")
 			}
+			dataChan, upstreamHeaders, errChan := h.ExecuteStreamWithAuthManager(cliCtx, h.HandlerType(), modelName, requestJSON, "")
 			if !selectedAuthObserved {
 				// Plugin/alternate routes bypass auth selection. Keep canonical HTTP-mode
 				// state instead of inheriting the previous pinned websocket mode.
@@ -1388,6 +1384,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				passthroughSessionID,
 				responsesWebsocketForwardOptions{
 					preserveCompletionOutput: preserveNativeOutput.Load,
+					upstreamHeaders:          upstreamHeaders,
 					duplexStream: func() bool {
 						return codexDuplexStream.Load() && !cliproxyexecutor.LocalWebsocketTurnExecuted(cliCtx)
 					},

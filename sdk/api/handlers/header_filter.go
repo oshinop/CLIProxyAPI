@@ -3,6 +3,9 @@ package handlers
 import (
 	"net/http"
 	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
 // gatewayHeaderPrefixes lists header name prefixes injected by known AI gateway
@@ -50,6 +53,26 @@ var cpaReservedResponseHeaders = map[string]struct{}{
 func IsCPAReservedResponseHeader(name string) bool {
 	_, reserved := cpaReservedResponseHeaders[http.CanonicalHeaderKey(name)]
 	return reserved
+}
+
+func codexResponseHeaders(src http.Header, providers []string, opts coreexecutor.Options) http.Header {
+	if len(providers) != 1 || providers[0] != "codex" || !helps.IsCodexClientPayload(opts) {
+		return nil
+	}
+	scoped := connectionScopedHeaders(src)
+	var out http.Header
+	for _, key := range []string{"X-Codex-Turn-State", "X-Models-Etag"} {
+		if value := src.Get(key); value != "" {
+			if _, blocked := scoped[key]; blocked {
+				continue
+			}
+			if out == nil {
+				out = make(http.Header)
+			}
+			out.Set(key, value)
+		}
+	}
+	return out
 }
 
 // FilterUpstreamHeaders returns a copy of src with hop-by-hop and security-sensitive

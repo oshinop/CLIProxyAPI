@@ -16,6 +16,31 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+func TestCodexNativeToolAndHistoryFidelity(t *testing.T) {
+	body := []byte(`{"model":"gpt-5.4","input":[{"type":"web_search_call","id":"ws_1"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"keys":{"type":"array","uniqueItems":true,"items":{"type":"string"}}}}}]}`)
+	cfg := &config.Config{}
+	cfg.Payload.Override = []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: map[string]any{"service_tier": "priority"}}}
+	exec := NewCodexWebsocketsExecutor(cfg)
+	for _, lite := range []bool{false, true} {
+		headers := http.Header{"User-Agent": {"codex-tui/0.154.0"}}
+		if lite {
+			headers.Set(codexResponsesLiteHeader, "true")
+		}
+		prepared, err := exec.prepareCodexWebsocketStream(t.Context(), codexTestAuth("https://example.com"), cliproxyexecutor.Request{Model: "gpt-5.4", Payload: body}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Headers: headers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"input", "tools"} {
+			if ojson.GetBytes(prepared.clientBody, field).Raw != ojson.GetBytes(body, field).Raw {
+				t.Errorf("lite=%t changed %s: %s", lite, field, prepared.clientBody)
+			}
+		}
+		if ojson.GetBytes(prepared.clientBody, "service_tier").String() != "priority" {
+			t.Error("native request skipped payload override")
+		}
+	}
+}
+
 func TestCodexNativeStreamFidelity(t *testing.T) {
 	for _, source := range []sdktranslator.Format{sdktranslator.FormatCodex, sdktranslator.FormatOpenAIResponse, sdktranslator.FormatClaude, sdktranslator.FormatOpenAI} {
 		t.Run(source.String(), func(t *testing.T) { testCodexNativeStreamFidelity(t, source) })
