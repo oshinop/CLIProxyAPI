@@ -2,10 +2,13 @@ package helps
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/google/uuid"
 )
 
 func TestCodexPrivateMetadataBoundaries(t *testing.T) {
@@ -45,5 +48,46 @@ func TestCodexDuplicateMetadataRejected(t *testing.T) {
 		if status, ok := err.(duplicateCodexMetadata); !ok || status.StatusCode() != http.StatusBadRequest || !status.IsRequestScoped() {
 			t.Fatalf("expected request-scoped metadata error, got %v", err)
 		}
+	}
+}
+
+func TestCodexAliasesKeepNativeIDShapes(t *testing.T) {
+	const thread = "01a26974-a8da-79c1-8348-93562f4e6d2e"
+	alias := codexAlias(thread)
+	parsed, err := uuid.Parse(alias)
+	if err != nil || parsed.Version() != 7 || alias[:13] != thread[:13] || alias == thread {
+		t.Fatalf("thread alias %q does not keep the UUIDv7 creation time", alias)
+	}
+	if window := codexAlias(thread + ":3"); window != alias+":3" {
+		t.Fatalf("window alias %q does not reference thread alias %q", window, alias)
+	}
+	if generic, err := uuid.Parse(codexAlias("client-session")); err != nil || generic.Version() != 7 || codexAlias("client-session") != generic.String() {
+		t.Fatal("non-UUID session does not map to one stable UUIDv7")
+	}
+	turn := codexTurnMetadata(`{"agent_name":"/root","request_kind":"prewarm","thread_source":"user","sandbox":"landlock","sandbox_mode":"read-only","node_repl_disabled":false,"workspaces":{"/Users/private":{}}}`)
+	if turn != `{"agent_name":"/root","request_kind":"prewarm","thread_source":"user","sandbox":"seatbelt","sandbox_mode":"read-only","node_repl_disabled":false}` {
+		t.Fatalf("turn metadata = %s", turn)
+	}
+}
+
+func TestCodexInstallationPersistsInAuthDir(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	if err := UseCodexInstallation(first); err != nil {
+		t.Fatal(err)
+	}
+	id := codexInstallationID()
+	raw, err := os.ReadFile(filepath.Join(first, CodexInstallationFile))
+	if err != nil || string(raw) != id {
+		t.Fatalf("installation file = %q, %v; want %q", raw, err, id)
+	}
+	const existing = "79476e2b-7e25-438f-abfe-b423f0c78b89"
+	if err := os.WriteFile(filepath.Join(second, CodexInstallationFile), []byte(existing+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UseCodexInstallation(second); err != nil || codexInstallationID() != existing {
+		t.Fatalf("existing installation not reused: %q, %v", codexInstallationID(), err)
+	}
+	if err := UseCodexInstallation(first); err != nil || codexInstallationID() != id {
+		t.Fatal("installation changed after reloading the same auth directory")
 	}
 }

@@ -145,6 +145,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 		}
 	}
 	misc.EnsureHeader(headers, ginHeaders, "x-codex-turn-state", "")
+	misc.EnsureHeader(headers, ginHeaders, "x-codex-installation-id", "")
 	misc.EnsureHeader(headers, ginHeaders, "x-codex-turn-metadata", "")
 	misc.EnsureHeader(headers, ginHeaders, "x-client-request-id", "")
 	misc.EnsureHeader(headers, ginHeaders, "x-codex-window-id", "")

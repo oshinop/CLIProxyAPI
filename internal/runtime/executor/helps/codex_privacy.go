@@ -4,11 +4,19 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
+	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 )
 
 var codexAliasKey = func() [32]byte {
@@ -17,20 +25,79 @@ var codexAliasKey = func() [32]byte {
 	return key
 }()
 
-var codexInstallationID = uuid.NewString()
+const (
+	CodexInstallationFile  = "installation_id"
+	codexAliasTimeCapacity = 1 << 16
+)
+
+var codexAliasTimes = internalcache.NewBoundedLRU[string, int64](codexAliasTimeCapacity, nil)
+
+var codexInstallation = struct {
+	sync.RWMutex
+	dir string
+	id  string
+}{id: uuid.NewString()}
+
+func codexInstallationID() string {
+	codexInstallation.RLock()
+	defer codexInstallation.RUnlock()
+	return codexInstallation.id
+}
+
+func UseCodexInstallation(authDir string) error {
+	codexInstallation.Lock()
+	defer codexInstallation.Unlock()
+	if authDir == codexInstallation.dir {
+		return nil
+	}
+	path := filepath.Join(authDir, CodexInstallationFile)
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if id, errParse := uuid.Parse(strings.TrimSpace(string(raw))); errParse == nil {
+			codexInstallation.dir, codexInstallation.id = authDir, id.String()
+			return nil
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		return err
+	}
+	id := uuid.NewString()
+	if err := os.WriteFile(path, []byte(id), 0o600); err != nil {
+		return err
+	}
+	codexInstallation.dir, codexInstallation.id = authDir, id
+	return nil
+}
 
 func codexAlias(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return ""
 	}
+	if base, window, ok := strings.Cut(value, ":"); ok && window != "" && strings.Trim(window, "0123456789") == "" {
+		return codexAlias(base) + ":" + window
+	}
 	mac := hmac.New(sha256.New, codexAliasKey[:])
 	_, _ = mac.Write([]byte(value))
 	var digest [sha256.Size]byte
 	id := uuid.UUID(mac.Sum(digest[:0])[:16])
-	id[6] = id[6]&0x0f | 0x80
+	if source, err := uuid.Parse(value); err == nil && source.Version() == 7 {
+		copy(id[:6], source[:6])
+	} else {
+		var ms [8]byte
+		binary.BigEndian.PutUint64(ms[:], uint64(codexAliasTimes.GetOrAdd(value, func() int64 { return time.Now().UnixMilli() })))
+		copy(id[:6], ms[2:])
+	}
+	id[6] = id[6]&0x0f | 0x70
 	id[8] = id[8]&0x3f | 0x80
 	return id.String()
+}
+
+func codexToken(value string) bool {
+	return value != "" && len(value) <= 64 && strings.Trim(value, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
 }
 
 func codexTurnMetadata(raw string) string {
@@ -48,16 +115,40 @@ func codexTurnMetadata(raw string) string {
 			}
 		case "installation_id":
 			if v.Type == ojson.String {
-				_ = out.Set(key, codexInstallationID)
+				_ = out.Set(key, codexInstallationID())
 			}
 		case "turn_started_at_unix_ms", "window_number", "forked_from_ordinal_exclusive":
 			if v.Type == ojson.Number {
 				_ = out.Set(key, v.Int())
 			}
-		case "request_kind", "subagent_kind":
-			switch v.String() {
-			case "turn", "regular", "compaction", "review", "collab_spawn", "compact", "memory_consolidation":
+		case "request_kind", "subagent_kind", "thread_source", "turn_trigger":
+			if v.Type == ojson.String && codexToken(v.String()) {
 				_ = out.Set(key, v.String())
+			}
+		case "agent_name":
+			if name := v.String(); v.Type == ojson.String && strings.HasPrefix(name, "/") && len(name) <= 64 && strings.Trim(name, "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == "" {
+				_ = out.Set(key, name)
+			}
+		case "sandbox":
+			if v.Type == ojson.String {
+				sandbox := "seatbelt"
+				if v.String() == "none" {
+					sandbox = "none"
+				}
+				_ = out.Set(key, sandbox)
+			}
+		case "sandbox_mode":
+			switch v.String() {
+			case "read-only", "workspace-write", "danger-full-access":
+				_ = out.Set(key, v.String())
+			}
+		case "auto_review_enabled", "node_repl_auto_review_required", "node_repl_disabled", "history_ingest_requested":
+			if v.Type == ojson.True || v.Type == ojson.False {
+				_ = out.SetRaw(key, v.Raw)
+			}
+		case "tool_namespaces_info", "compaction":
+			if v.IsObject() {
+				_ = out.SetRaw(key, v.Raw)
 			}
 		}
 		return true
@@ -139,7 +230,7 @@ func ProtectCodexPayload(doc *ojson.Doc) error {
 				}
 			case "x-codex-installation-id":
 				if v.Type == ojson.String {
-					_ = out.Set(key, codexInstallationID)
+					_ = out.Set(key, codexInstallationID())
 				}
 			case "x-codex-turn-metadata":
 				if s := codexTurnMetadata(v.String()); s != "" {
@@ -174,13 +265,12 @@ const (
 )
 
 type CodexIdentity struct {
-	UserAgent   string
-	Originator  string
-	Workstation bool
+	UserAgent  string
+	Originator string
 }
 
 var (
-	CodexWorkstationIdentity = CodexIdentity{UserAgent: CodexWorkstationUserAgent, Originator: CodexWorkstationOriginator, Workstation: true}
+	CodexWorkstationIdentity = CodexIdentity{UserAgent: CodexWorkstationUserAgent, Originator: CodexWorkstationOriginator}
 	CodexProxyIdentity       = CodexIdentity{UserAgent: CodexProxyName, Originator: CodexProxyName}
 )
 
@@ -215,7 +305,7 @@ func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
 	if id.Originator != "" {
 		headers.Set("Originator", id.Originator)
 	}
-	if hadInstallation || id.Workstation {
-		headers.Set("X-Codex-Installation-Id", codexInstallationID)
+	if hadInstallation {
+		headers.Set("X-Codex-Installation-Id", codexInstallationID())
 	}
 }

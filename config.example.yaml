@@ -483,7 +483,7 @@ upstream:
     # Enable permessage-deflate compression on Codex WebSocket connections
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true
-    # false (default): Codex requests present one fixed official codex-tui workstation identity. true: they identify as CLIProxyAPI. Client identifiers are never forwarded in either mode.
+    # false (default): Codex requests present one fixed official codex-tui workstation identity, using the installation ID stored in <auth-dir>/installation_id. true: they identify as CLIProxyAPI. Client identifiers are never forwarded in either mode.
     disable-codex-cloaking: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added

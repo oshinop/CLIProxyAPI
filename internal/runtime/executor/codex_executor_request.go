@@ -592,6 +592,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	}
 
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Beta-Features", "")
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Installation-Id", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "Version", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Turn-Metadata", "")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Codex-Turn-State", "")
