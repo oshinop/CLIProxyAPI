@@ -17,6 +17,8 @@ var codexAliasKey = func() [32]byte {
 	return key
 }()
 
+var codexInstallationID = uuid.NewString()
+
 func codexAlias(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -43,6 +45,10 @@ func codexTurnMetadata(raw string) string {
 		case "session_id", "thread_id", "window_id", "turn_id", "parent_thread_id", "parent_turn_id", "forked_from_thread_id", "context_window_id", "root_turn_id":
 			if v.Type == ojson.String {
 				_ = out.Set(key, codexAlias(v.String()))
+			}
+		case "installation_id":
+			if v.Type == ojson.String {
+				_ = out.Set(key, codexInstallationID)
 			}
 		case "turn_started_at_unix_ms", "window_number", "forked_from_ordinal_exclusive":
 			if v.Type == ojson.Number {
@@ -131,6 +137,10 @@ func ProtectCodexPayload(doc *ojson.Doc) error {
 				if v.Type == ojson.String {
 					_ = out.Set(key, codexAlias(v.String()))
 				}
+			case "x-codex-installation-id":
+				if v.Type == ojson.String {
+					_ = out.Set(key, codexInstallationID)
+				}
 			case "x-codex-turn-metadata":
 				if s := codexTurnMetadata(v.String()); s != "" {
 					_ = out.Set(key, s)
@@ -157,10 +167,25 @@ func ProtectCodexPayload(doc *ojson.Doc) error {
 	return doc.SetRaw("client_metadata", out.String())
 }
 
-const CodexProxyIdentity = "CLIProxyAPI"
+const (
+	CodexWorkstationUserAgent  = "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+	CodexWorkstationOriginator = "codex-tui"
+	CodexProxyName             = "CLIProxyAPI"
+)
 
-func ProtectCodexHeaders(headers http.Header) {
-	hasOriginator := headers.Get("Originator") != ""
+type CodexIdentity struct {
+	UserAgent   string
+	Originator  string
+	Workstation bool
+}
+
+var (
+	CodexWorkstationIdentity = CodexIdentity{UserAgent: CodexWorkstationUserAgent, Originator: CodexWorkstationOriginator, Workstation: true}
+	CodexProxyIdentity       = CodexIdentity{UserAgent: CodexProxyName, Originator: CodexProxyName}
+)
+
+func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
+	hadInstallation := false
 	for key, values := range headers {
 		if len(values) == 0 {
 			continue
@@ -179,12 +204,18 @@ func ProtectCodexHeaders(headers http.Header) {
 			if !codexSubagent(value) {
 				delete(headers, key)
 			}
-		case "user-agent", "originator", "version", "x-codex-installation-id", "x-codex-device-id", "x-device-id", "x-forwarded-for", "x-real-ip", "forwarded", "traceparent", "tracestate", "baggage", "cookie", "referer", "origin":
+		case "x-codex-installation-id":
+			hadInstallation = true
+			delete(headers, key)
+		case "user-agent", "originator", "version", "x-codex-device-id", "x-device-id", "x-forwarded-for", "x-real-ip", "forwarded", "traceparent", "tracestate", "baggage", "cookie", "referer", "origin":
 			delete(headers, key)
 		}
 	}
-	headers.Set("User-Agent", CodexProxyIdentity)
-	if hasOriginator {
-		headers.Set("Originator", CodexProxyIdentity)
+	headers.Set("User-Agent", id.UserAgent)
+	if id.Originator != "" {
+		headers.Set("Originator", id.Originator)
+	}
+	if hadInstallation || id.Workstation {
+		headers.Set("X-Codex-Installation-Id", codexInstallationID)
 	}
 }

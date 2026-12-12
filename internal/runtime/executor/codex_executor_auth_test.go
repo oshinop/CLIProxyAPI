@@ -746,8 +746,8 @@ func TestCodexExecutorUseSIWCExecuteAndStream(t *testing.T) {
 	if got := gotHeaders.Get("X-Client-Request-Id"); got != testPrivateID("sess-123") {
 		t.Fatalf("unexpected session alias %q", got)
 	}
-	if got := gotHeaders.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("User-Agent = %q, want %q (client UA must not override SIWC UA)", got, codexUserAgent)
+	if got := gotHeaders.Get("User-Agent"); got != codexSIWCUserAgent(nil) {
+		t.Fatalf("User-Agent = %q, want %q (client UA must not override SIWC UA)", got, codexSIWCUserAgent(nil))
 	}
 
 	var customCfg config.Config
@@ -763,8 +763,8 @@ func TestCodexExecutorUseSIWCExecuteAndStream(t *testing.T) {
 	if errCustomExec != nil {
 		t.Fatalf("Execute (custom SIWC UA) error: %v", errCustomExec)
 	}
-	if got := gotHeaders.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("custom User-Agent = %q, want %q", got, codexUserAgent)
+	if got := gotHeaders.Get("User-Agent"); got != codexSIWCUserAgent(&customCfg) {
+		t.Fatalf("custom User-Agent = %q, want %q", got, codexSIWCUserAgent(&customCfg))
 	}
 	if got := gotBody["max_output_tokens"]; got != float64(1024) {
 		t.Fatalf("max_output_tokens = %v, want 1024", got)
@@ -914,8 +914,8 @@ func TestCodexWebsocketsExecutorUseSIWCExecuteAndStream(t *testing.T) {
 	if got := gotHeaders.Get("OpenAI-Beta"); !strings.Contains(got, "responses_websockets=") {
 		t.Fatalf("OpenAI-Beta = %q, want responses_websockets=...", got)
 	}
-	if got := gotHeaders.Get("User-Agent"); got != codexUserAgent {
-		t.Fatalf("User-Agent = %q, want %q", got, codexUserAgent)
+	if got := gotHeaders.Get("User-Agent"); got != codexSIWCUserAgent(cfgWithRules) {
+		t.Fatalf("User-Agent = %q, want %q", got, codexSIWCUserAgent(cfgWithRules))
 	}
 	if got := gotHeaders.Get("session_id"); got != testPrivateID("ws-sess-456") {
 		t.Fatalf("unexpected session alias %q", got)

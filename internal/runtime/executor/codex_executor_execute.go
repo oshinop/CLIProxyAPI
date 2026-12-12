@@ -234,7 +234,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, useSIWC))
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}
@@ -531,7 +531,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, codexUseSIWCForRequest(ctx, auth, opts.Headers)))
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID

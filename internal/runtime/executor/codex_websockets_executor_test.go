@@ -1144,8 +1144,8 @@ func TestApplyCodexWebsocketHeadersDefaultsToCurrentResponsesBeta(t *testing.T) 
 	if got := headers.Get("User-Agent"); got != codexUserAgent {
 		t.Fatalf("User-Agent = %s, want %s", got, codexUserAgent)
 	}
-	if codexUserAgent != "CLIProxyAPI" || codexOriginator != codexUserAgent {
-		t.Fatal("expected proxy identity without workstation details")
+	if codexUserAgent != "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)" || codexOriginator != "codex-tui" {
+		t.Fatal("expected the fixed codex-tui workstation identity")
 	}
 	if got := headers.Get("Originator"); got != codexOriginator {
 		t.Fatalf("Originator = %s, want %s", got, codexOriginator)

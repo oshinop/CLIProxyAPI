@@ -18,7 +18,7 @@ import (
 
 func testPrivateID(value string) string {
 	h := http.Header{"Session-Id": {value}}
-	helps.ProtectCodexHeaders(h)
+	helps.ProtectCodexHeaders(h, helps.CodexWorkstationIdentity)
 	return h.Get("Session-Id")
 }
 

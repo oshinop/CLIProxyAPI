@@ -140,7 +140,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, useSIWC))
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate
 	}

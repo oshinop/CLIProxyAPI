@@ -135,7 +135,7 @@ func (e *CodexExecutor) executeOpenAIImage(ctx context.Context, auth *cliproxyau
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, false))
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
@@ -249,7 +249,7 @@ func (e *CodexExecutor) executeOpenAIImageStream(ctx context.Context, auth *clip
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, false))
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
@@ -399,7 +399,7 @@ func (e *CodexExecutor) executeDirectOpenAIImage(ctx context.Context, auth *clip
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, false))
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
@@ -473,7 +473,7 @@ func (e *CodexExecutor) executeDirectOpenAIImageStream(ctx context.Context, auth
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header)
+	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, false))
 	recordCodexOpenAIImageRequest(ctx, e.cfg, e.Identifier(), auth, url, httpReq.Header.Clone(), body)
 
 	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)

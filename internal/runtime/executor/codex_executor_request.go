@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	codexUserAgent             = helps.CodexProxyIdentity
-	codexOriginator            = helps.CodexProxyIdentity
+	codexUserAgent             = helps.CodexWorkstationUserAgent
+	codexOriginator            = helps.CodexWorkstationOriginator
 	codexDefaultImageToolModel = "gpt-image-2"
 	codexResponsesLiteHeader   = "X-OpenAI-Internal-Codex-Responses-Lite"
 )
@@ -719,6 +719,16 @@ func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, disabled
 	}
 	headers.Set("User-Agent", codexUserAgent)
 	headers.Set("Originator", codexOriginator)
+}
+
+func codexIdentity(cfg *config.Config, auth *cliproxyauth.Auth, siwc bool) helps.CodexIdentity {
+	if siwc {
+		return helps.CodexIdentity{UserAgent: codexSIWCUserAgent(cfg)}
+	}
+	if isCodexCloakingDisabled(cfg, auth) {
+		return helps.CodexProxyIdentity
+	}
+	return helps.CodexWorkstationIdentity
 }
 
 func normalizeCodexInstructions(body []byte, nativeRequest ...bool) []byte {
