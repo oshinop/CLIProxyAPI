@@ -6,17 +6,18 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
-	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
+	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	log "github.com/sirupsen/logrus"
 )
 
 var codexAliasKey = func() [32]byte {
@@ -25,60 +26,80 @@ var codexAliasKey = func() [32]byte {
 	return key
 }()
 
-const (
-	CodexInstallationFile  = "installation_id"
-	codexAliasTimeCapacity = 1 << 16
-)
+const CodexInstallationFile = "installation_id"
 
-var codexAliasTimes = internalcache.NewBoundedLRU[string, int64](codexAliasTimeCapacity, nil)
+var codexAliasEpoch = time.Now().UnixMilli()
 
-var codexInstallation = struct {
-	sync.RWMutex
-	dir string
-	id  string
-}{id: uuid.NewString()}
-
-func codexInstallationID() string {
-	codexInstallation.RLock()
-	defer codexInstallation.RUnlock()
-	return codexInstallation.id
+type CodexPrivacy struct {
+	installationID string
+	loadErr        error
 }
 
-func UseCodexInstallation(authDir string) error {
-	codexInstallation.Lock()
-	defer codexInstallation.Unlock()
-	if authDir == codexInstallation.dir {
-		return nil
+func NewCodexPrivacy(authDir string) CodexPrivacy {
+	if authDir == "" {
+		return CodexPrivacy{installationID: uuid.NewString()}
 	}
-	path := filepath.Join(authDir, CodexInstallationFile)
+	dir, err := util.ResolveAuthDir(authDir)
+	var id string
+	if err == nil {
+		id, err = loadCodexInstallation(filepath.Join(dir, CodexInstallationFile))
+	}
+	if err != nil {
+		log.Errorf("codex: load installation ID: %v", err)
+		return CodexPrivacy{loadErr: errors.New("codex: could not read or initialize installation_id in the auth directory")}
+	}
+	return CodexPrivacy{installationID: id}
+}
+
+func readCodexInstallation(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("installation_id must be a regular file")
+	}
+	if info.Size() > 128 {
+		return "", nil
+	}
 	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if id, errParse := uuid.Parse(strings.TrimSpace(string(raw))); errParse == nil {
-			codexInstallation.dir, codexInstallation.id = authDir, id.String()
-			return nil
+	if err != nil {
+		return "", err
+	}
+	id, err := uuid.Parse(strings.TrimSpace(string(raw)))
+	if err != nil || id == uuid.Nil {
+		return "", nil
+	}
+	return id.String(), nil
+}
+
+func loadCodexInstallation(path string) (string, error) {
+	id, err := readCodexInstallation(path)
+	if err != nil || id != "" {
+		return id, err
+	}
+	err = codexauth.WithFileLock(path, func() error {
+		var readErr error
+		id, readErr = readCodexInstallation(path)
+		if readErr != nil || id != "" {
+			return readErr
 		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
+		id = uuid.NewString()
+		return misc.WriteFileAtomic(path, []byte(id), 0o600)
+	})
+	if err != nil {
+		return "", err
 	}
-	if err := os.MkdirAll(authDir, 0o700); err != nil {
-		return err
-	}
-	id := uuid.NewString()
-	if err := os.WriteFile(path, []byte(id), 0o600); err != nil {
-		return err
-	}
-	codexInstallation.dir, codexInstallation.id = authDir, id
-	return nil
+	return id, nil
 }
 
 func codexAlias(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return ""
-	}
-	if base, window, ok := strings.Cut(value, ":"); ok && window != "" && strings.Trim(window, "0123456789") == "" {
-		return codexAlias(base) + ":" + window
 	}
 	mac := hmac.New(sha256.New, codexAliasKey[:])
 	_, _ = mac.Write([]byte(value))
@@ -88,7 +109,7 @@ func codexAlias(value string) string {
 		copy(id[:6], source[:6])
 	} else {
 		var ms [8]byte
-		binary.BigEndian.PutUint64(ms[:], uint64(codexAliasTimes.GetOrAdd(value, func() int64 { return time.Now().UnixMilli() })))
+		binary.BigEndian.PutUint64(ms[:], uint64(codexAliasEpoch))
 		copy(id[:6], ms[2:])
 	}
 	id[6] = id[6]&0x0f | 0x70
@@ -96,11 +117,32 @@ func codexAlias(value string) string {
 	return id.String()
 }
 
-func codexToken(value string) bool {
-	return value != "" && len(value) <= 64 && strings.Trim(value, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
+func codexFieldAlias(field, value string) string {
+	if field == "window_id" || strings.EqualFold(field, "x-codex-window-id") {
+		if base, number, ok := strings.Cut(value, ":"); ok && base != "" && number != "" && len(number) <= 10 && strings.Trim(number, "0123456789") == "" {
+			return codexAlias(base) + ":" + number
+		}
+	}
+	return codexAlias(value)
 }
 
-func codexTurnMetadata(raw string) string {
+func codexCompactionField(key, value string) bool {
+	switch key {
+	case "trigger":
+		return value == "manual" || value == "auto"
+	case "reason":
+		return value == "user_requested" || value == "context_limit" || value == "model_downshift" || value == "comp_hash_changed"
+	case "implementation":
+		return value == "responses" || value == "responses_compaction_v2" || value == "responses_compact"
+	case "phase":
+		return value == "standalone_turn" || value == "pre_turn" || value == "mid_turn"
+	case "strategy":
+		return value == "memento" || value == "prefix_compaction"
+	}
+	return false
+}
+
+func (p CodexPrivacy) turnMetadata(raw string) string {
 	src := ojson.Parse(raw)
 	if !src.IsObject() {
 		return ""
@@ -111,23 +153,33 @@ func codexTurnMetadata(raw string) string {
 		switch key {
 		case "session_id", "thread_id", "window_id", "turn_id", "parent_thread_id", "parent_turn_id", "forked_from_thread_id", "context_window_id", "root_turn_id":
 			if v.Type == ojson.String {
-				_ = out.Set(key, codexAlias(v.String()))
+				_ = out.Set(key, codexFieldAlias(key, v.String()))
 			}
 		case "installation_id":
 			if v.Type == ojson.String {
-				_ = out.Set(key, codexInstallationID())
+				_ = out.Set(key, p.installationID)
 			}
 		case "turn_started_at_unix_ms", "window_number", "forked_from_ordinal_exclusive":
 			if v.Type == ojson.Number {
 				_ = out.Set(key, v.Int())
 			}
-		case "request_kind", "subagent_kind", "thread_source", "turn_trigger":
-			if v.Type == ojson.String && codexToken(v.String()) {
+		case "request_kind":
+			switch v.String() {
+			case "turn", "prewarm", "compaction", "memory":
+				_ = out.Set(key, v.String())
+			}
+		case "thread_source":
+			switch v.String() {
+			case "user", "subagent", "guardian_review", "memory_consolidation":
+				_ = out.Set(key, v.String())
+			}
+		case "subagent_kind":
+			if codexSubagent(v.String()) {
 				_ = out.Set(key, v.String())
 			}
 		case "agent_name":
-			if name := v.String(); v.Type == ojson.String && strings.HasPrefix(name, "/") && len(name) <= 64 && strings.Trim(name, "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == "" {
-				_ = out.Set(key, name)
+			if v.String() == "/root" {
+				_ = out.Set(key, "/root")
 			}
 		case "sandbox":
 			if v.Type == ojson.String {
@@ -146,9 +198,14 @@ func codexTurnMetadata(raw string) string {
 			if v.Type == ojson.True || v.Type == ojson.False {
 				_ = out.SetRaw(key, v.Raw)
 			}
-		case "tool_namespaces_info", "compaction":
+		case "compaction":
 			if v.IsObject() {
-				_ = out.SetRaw(key, v.Raw)
+				v.ForEach(func(name, field ojson.Result) bool {
+					if field.Type == ojson.String && codexCompactionField(name.String(), field.String()) {
+						_ = out.Set("compaction."+name.String(), field.String())
+					}
+					return true
+				})
 			}
 		}
 		return true
@@ -172,7 +229,10 @@ func (field duplicateCodexMetadata) Error() string {
 func (duplicateCodexMetadata) StatusCode() int       { return http.StatusBadRequest }
 func (duplicateCodexMetadata) IsRequestScoped() bool { return true }
 
-func ProtectCodexPayload(doc *ojson.Doc) error {
+func (p CodexPrivacy) ProtectPayload(doc *ojson.Doc) error {
+	if p.loadErr != nil {
+		return p.loadErr
+	}
 	var remove []string
 	var duplicate duplicateCodexMetadata
 	var cacheSeen, metadataSeen bool
@@ -191,7 +251,7 @@ func ProtectCodexPayload(doc *ojson.Doc) error {
 				return false
 			}
 			metadataSeen = true
-		case "user", "user_id", "metadata", "safety_identifier", "prompt_cache_retention", "installation_id", "device_id", "client_id", "machine_id", "hostname", "email", "workspaces", "traceparent", "tracestate", "baggage":
+		case "user", "user_id", "metadata", "safety_identifier", "prompt_cache_retention", "installation_id", "device_id", "client_id", "machine_id", "hostname", "host_id", "account_id", "workspace_id", "x-codex-installation-id", "x-codex-turn-metadata", "agent_name", "tool_namespaces_info", "email", "workspaces", "traceparent", "tracestate", "baggage":
 			for _, name := range remove {
 				if name == key {
 					duplicate = duplicateCodexMetadata(key)
@@ -226,14 +286,14 @@ func ProtectCodexPayload(doc *ojson.Doc) error {
 			switch key {
 			case "session_id", "thread_id", "turn_id", "parent_turn_id", "root_turn_id", "x-codex-window-id", "x-codex-parent-thread-id":
 				if v.Type == ojson.String {
-					_ = out.Set(key, codexAlias(v.String()))
+					_ = out.Set(key, codexFieldAlias(key, v.String()))
 				}
 			case "x-codex-installation-id":
 				if v.Type == ojson.String {
-					_ = out.Set(key, codexInstallationID())
+					_ = out.Set(key, p.installationID)
 				}
 			case "x-codex-turn-metadata":
-				if s := codexTurnMetadata(v.String()); s != "" {
+				if s := p.turnMetadata(v.String()); s != "" {
 					_ = out.Set(key, s)
 				}
 			case "x-openai-subagent":
@@ -274,7 +334,7 @@ var (
 	CodexProxyIdentity       = CodexIdentity{UserAgent: CodexProxyName, Originator: CodexProxyName}
 )
 
-func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
+func (p CodexPrivacy) ProtectHeaders(headers http.Header, id CodexIdentity) {
 	hadInstallation := false
 	for key, values := range headers {
 		if len(values) == 0 {
@@ -283,9 +343,9 @@ func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
 		value := values[0]
 		switch strings.ToLower(key) {
 		case "session-id", "session_id", "conversation_id", "thread-id", "x-client-request-id", "x-codex-window-id", "x-codex-parent-thread-id":
-			headers[key] = []string{codexAlias(value)}
+			headers[key] = []string{codexFieldAlias(key, value)}
 		case "x-codex-turn-metadata":
-			if cleaned := codexTurnMetadata(value); cleaned != "" {
+			if cleaned := p.turnMetadata(value); cleaned != "" {
 				headers[key] = []string{cleaned}
 			} else {
 				delete(headers, key)
@@ -297,7 +357,7 @@ func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
 		case "x-codex-installation-id":
 			hadInstallation = true
 			delete(headers, key)
-		case "user-agent", "originator", "version", "x-codex-device-id", "x-device-id", "x-forwarded-for", "x-real-ip", "forwarded", "traceparent", "tracestate", "baggage", "cookie", "referer", "origin":
+		case "user-agent", "originator", "version", "x-codex-device-id", "x-device-id", "x-forwarded-for", "x-real-ip", "x-forwarded-host", "x-client-ip", "x-machine-id", "x-installation-id", "x-hostname", "x-client-version", "forwarded", "traceparent", "tracestate", "baggage", "cookie", "referer", "origin":
 			delete(headers, key)
 		}
 	}
@@ -306,6 +366,6 @@ func ProtectCodexHeaders(headers http.Header, id CodexIdentity) {
 		headers.Set("Originator", id.Originator)
 	}
 	if hadInstallation {
-		headers.Set("X-Codex-Installation-Id", codexInstallationID())
+		headers.Set("X-Codex-Installation-Id", p.installationID)
 	}
 }

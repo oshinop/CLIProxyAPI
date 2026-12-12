@@ -752,7 +752,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						thinking.StripConfigurationUpdatesDoc(steerDoc)
 					}
 					steerCtx := helps.WithPayloadFinalizer(streamCtx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", steerReq.Payload, steerReq, steerOpts, auth))
-					if errPrivate := helps.ProtectCodexPayload(steerDoc); errPrivate != nil {
+					if errPrivate := e.privacy.ProtectPayload(steerDoc); errPrivate != nil {
 						if !reject(errPrivate.Error()) {
 							return
 						}

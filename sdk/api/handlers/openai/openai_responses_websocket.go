@@ -644,8 +644,9 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	if codexResponseSteering {
 		duplexInput = input
 	}
-	downstreamSessionKey := websocketDownstreamSessionKey(c.Request)
-	retainResponsesWebsocketToolCaches(downstreamSessionKey)
+	var downstreamSessionKey string
+	var callerScope string
+	var authenticated bool
 	clientIP := websocketClientAddress(c)
 	log.Infof("responses websocket: client connected id=%s remote=%s", passthroughSessionID, clientIP)
 
@@ -656,7 +657,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	var replayClosing atomic.Bool
 	var activeTurnDisconnect atomic.Pointer[responsesWebsocketActiveTurnDisconnectState]
 
-	if h != nil && h.AuthManager != nil {
+	subscribeDisconnects := func() {
+		if h == nil || h.AuthManager == nil {
+			return
+		}
 		type upstreamDisconnectSubscriber interface {
 			UpstreamDisconnectChan(sessionID string) <-chan error
 		}
@@ -740,6 +744,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			}
 		}
 	}
+	subscribeDisconnects()
 
 	var wsTerminateErr error
 	defer func() {
@@ -925,7 +930,35 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			}
 			continue
 		}
-		if msgEpoch < inputEpoch.Load() {
+		scope := c.GetString(handlers.WebsocketCallerScopeKey)
+		changedCaller := authenticated && scope != callerScope
+		if changedCaller {
+			close(wsDone)
+			disconnectWg.Wait()
+			if h.AuthManager != nil {
+				h.AuthManager.CloseExecutionSession(passthroughSessionID)
+			}
+			wsDone = make(chan struct{})
+			codexDuplexStream.Store(false)
+			subscribeDisconnects()
+			releaseResponsesWebsocketToolCaches(downstreamSessionKey)
+			lastRequest = nil
+			lastResponseOutput = []byte("[]")
+			observedCompaction.clear()
+			lastResponseID, pendingPrewarmID = "", ""
+			lastResponsePendingToolCallIDs = nil
+			pinnedAuthID, upstreamWebsocketAuthID, passthroughModelName = "", "", ""
+			clear(pinnedAuthByProvider)
+			upstreamMode = responsesWebsocketUpstreamModeUnknown
+			requestModelName = explicitRequestModelName
+			c.Request.Header.Del("X-Codex-Turn-State")
+		}
+		if !authenticated || changedCaller {
+			callerScope, authenticated = scope, true
+			downstreamSessionKey = websocketToolCacheKey(c.Request, scope)
+			retainResponsesWebsocketToolCaches(downstreamSessionKey)
+		}
+		if msgEpoch < inputEpoch.Load() || changedCaller && (explicitRequestModelName == "" || responsesWebsocketRequestRequiresCurrentUpstream(payload)) {
 			if errWrite := writeResponsesWebsocketPreviousResponseNotFound(writer, wsTimelineLog, payload); errWrite != nil {
 				wsTerminateErr = errWrite
 				return

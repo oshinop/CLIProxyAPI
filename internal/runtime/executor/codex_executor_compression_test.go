@@ -259,6 +259,11 @@ func TestCodexExecutor_CompressionRejectedFallback(t *testing.T) {
 							t.Errorf("decode request: %v", errRead)
 						}
 						w.WriteHeader(status)
+						if status == http.StatusBadRequest {
+							if _, errWrite := io.WriteString(w, `{"error":{"code":"unsupported_content_encoding"}}`); errWrite != nil {
+								t.Error(errWrite)
+							}
+						}
 						return
 					}
 					if len(encodings) > 1 && !bytes.Equal(wire, firstPlain) {
@@ -395,7 +400,7 @@ func TestCodexExecutor_CompressionFallbackRetryLimit(t *testing.T) {
 		wantCalls  int
 	}{
 		{name: "compressed-415", compressed: true, status: 415, wantCalls: 2},
-		{name: "compressed-400", compressed: true, status: 400, wantCalls: 2},
+		{name: "compressed-400", compressed: true, status: 400, wantCalls: 1},
 		{name: "compressed-500", compressed: true, status: 500, wantCalls: 1},
 		{name: "plain-415", status: 415, wantCalls: 1},
 		{name: "plain-400", status: 400, wantCalls: 1},
@@ -424,6 +429,9 @@ func TestCodexExecutor_CompressionFallbackRetryLimit(t *testing.T) {
 			}
 			if calls != tt.wantCalls || closed != tt.wantCalls-1 {
 				t.Fatalf("calls=%d closed=%d, want calls=%d closed=%d", calls, closed, tt.wantCalls, tt.wantCalls-1)
+			}
+			if data, err := io.ReadAll(resp.Body); err != nil || string(data) != "rejected" {
+				t.Fatal("server rejection body was lost")
 			}
 			if errClose := resp.Body.Close(); errClose != nil {
 				t.Fatal(errClose)

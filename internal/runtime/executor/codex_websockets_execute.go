@@ -89,7 +89,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	normalizeCodexClientTools(doc, e.cfg, auth, opts, req.Model, !useSIWC)
 	multiAgentV2Conflict := helps.HasCodexMultiAgentV2NamespaceConflictDoc(doc)
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc, auth, useSIWC)
 	if errReplay != nil {
 		return resp, errReplay
 	}
@@ -135,7 +135,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if errSession != nil {
 		return resp, errSession
 	}
-	if errPrivate := helps.ProtectCodexPayload(doc); errPrivate != nil {
+	if errPrivate := e.privacy.ProtectPayload(doc); errPrivate != nil {
 		return resp, errPrivate
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
@@ -154,7 +154,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel, e.cfg, auth)
-	helps.ProtectCodexHeaders(wsHeaders, codexIdentity(e.cfg, auth, useSIWC))
+	e.privacy.ProtectHeaders(wsHeaders, codexIdentity(e.cfg, auth, useSIWC))
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}

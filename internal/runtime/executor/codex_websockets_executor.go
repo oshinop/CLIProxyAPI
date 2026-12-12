@@ -49,10 +49,8 @@ type CodexAutoExecutor struct {
 }
 
 func NewCodexAutoExecutor(cfg *config.Config) *CodexAutoExecutor {
-	return &CodexAutoExecutor{
-		httpExec: NewCodexExecutor(cfg),
-		wsExec:   NewCodexWebsocketsExecutor(cfg),
-	}
+	ws := NewCodexWebsocketsExecutor(cfg)
+	return &CodexAutoExecutor{httpExec: ws.CodexExecutor, wsExec: ws}
 }
 
 func (e *CodexAutoExecutor) Identifier() string { return "codex" }
@@ -274,7 +272,7 @@ func (e *CodexWebsocketsExecutor) InterruptExecutionSession(ctx context.Context,
 	}
 	doc := ojson.NewDoc(payload)
 	helps.StripCodexSessionInstructionMarker(doc, sdktranslator.FormatOpenAIResponse)
-	if errPrivate := helps.ProtectCodexPayload(doc); errPrivate != nil {
+	if errPrivate := e.privacy.ProtectPayload(doc); errPrivate != nil {
 		return errPrivate
 	}
 	payload = doc.Bytes()

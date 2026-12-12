@@ -69,7 +69,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	pendingToolCallIDs := make(map[string]struct{})
 	downstreamSessionKey := ""
 	if c != nil && c.Request != nil {
-		downstreamSessionKey = websocketDownstreamSessionKey(c.Request)
+		downstreamSessionKey = websocketToolCacheKey(c.Request, c.GetString(handlers.WebsocketCallerScopeKey))
 	}
 
 	markDownstreamCommitted := func() {

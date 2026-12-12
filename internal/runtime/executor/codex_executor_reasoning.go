@@ -13,10 +13,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/signature"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -38,15 +40,20 @@ func applyCodexReasoningReplayCache(ctx context.Context, from sdktranslator.Form
 
 func applyCodexReasoningReplayCacheRequired(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, body []byte) ([]byte, codexReasoningReplayScope, error) {
 	doc := ojson.NewDoc(body)
-	scope, changed, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+	scope, changed, errReplay := restoreCodexReplay(ctx, doc, codexReasoningReplayScopeFromRequestDoc(ctx, from, req, opts, doc))
 	if errReplay != nil || !changed {
 		return body, scope, errReplay
 	}
 	return doc.Bytes(), scope, nil
 }
 
-func applyCodexReasoningReplayCacheRequiredDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) (codexReasoningReplayScope, bool, error) {
+func applyCodexReasoningReplayCacheRequiredDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, auth *cliproxyauth.Auth, siwc bool) (codexReasoningReplayScope, bool, error) {
 	scope := codexReasoningReplayScopeFromRequestDoc(ctx, from, req, opts, doc)
+	scope.sessionKey = helps.CodexCredentialKey(auth, siwc, scope.sessionKey)
+	return restoreCodexReplay(ctx, doc, scope)
+}
+
+func restoreCodexReplay(ctx context.Context, doc *ojson.Doc, scope codexReasoningReplayScope) (codexReasoningReplayScope, bool, error) {
 	if !scope.valid() {
 		return scope, false, nil
 	}
@@ -56,6 +63,23 @@ func applyCodexReasoningReplayCacheRequiredDoc(ctx context.Context, from sdktran
 	}
 	changed := insertCodexReasoningReplayTurnsDoc(doc, items)
 	return scope, changed, nil
+}
+
+func codexCallerSession(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, session string) string {
+	if session == "" {
+		return ""
+	}
+	caller := metadataString(opts.Metadata, cliproxyexecutor.CallerScopeMetadataKey)
+	if caller == "" {
+		caller = metadataString(req.Metadata, cliproxyexecutor.CallerScopeMetadataKey)
+	}
+	if caller == "" && ctx != nil {
+		caller = helps.APIKeyFromContext(ctx)
+	}
+	if caller == "" {
+		return session
+	}
+	return kvstore.HashKeyPart(caller) + ":" + session
 }
 
 func codexReasoningReplayScopeFromRequest(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, body []byte) codexReasoningReplayScope {
@@ -69,7 +93,7 @@ func codexReasoningReplayScopeFromRequest(ctx context.Context, from sdktranslato
 	inputItems := ojson.GetBytesNoCopy(body, "input").Array()
 	return codexReasoningReplayScope{
 		modelName:          modelName,
-		sessionKey:         codexReasoningReplaySessionKey(ctx, from, req, opts, body),
+		sessionKey:         codexCallerSession(ctx, req, opts, codexReasoningReplaySessionKey(ctx, from, req, opts, body)),
 		requestFingerprint: codexReplayInputPrefixFingerprint(inputItems, len(inputItems)),
 	}
 }
@@ -85,7 +109,7 @@ func codexReasoningReplayScopeFromRequestDoc(ctx context.Context, from sdktransl
 	inputItems := doc.Get("input").Array()
 	return codexReasoningReplayScope{
 		modelName:          modelName,
-		sessionKey:         codexReasoningReplaySessionKeyDoc(ctx, from, req, opts, doc),
+		sessionKey:         codexCallerSession(ctx, req, opts, codexReasoningReplaySessionKeyDoc(ctx, from, req, opts, doc)),
 		requestFingerprint: codexReplayInputPrefixFingerprint(inputItems, len(inputItems)),
 	}
 }

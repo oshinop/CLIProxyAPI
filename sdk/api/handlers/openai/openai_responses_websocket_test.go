@@ -2241,6 +2241,24 @@ func TestResponsesWebsocketToolCacheTurnCommitsOnlyOnSuccess(t *testing.T) {
 	}
 }
 
+func TestResponsesWebsocketToolCacheIsolatesCallers(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	req.Header.Set("Session-Id", t.Name())
+	first := websocketToolCacheKey(req, session.CallerScope("first"))
+	second := websocketToolCacheKey(req, session.CallerScope("second"))
+	retainResponsesWebsocketToolCaches(first)
+	defer releaseResponsesWebsocketToolCaches(first)
+	_, turn := prepareResponsesWebsocketFallbackTurn(first, []byte(`{"input":[{"type":"function_call_output","call_id":"call-1","output":"private result"}]}`))
+	turn.commit()
+	call := []byte(`{"input":[{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{}"}]}`)
+	if own := repairResponsesWebsocketToolCallsWithoutRecording(first, call); !bytes.Contains(own, []byte("private result")) {
+		t.Fatal("caller's result was not available for repair")
+	}
+	if other := repairResponsesWebsocketToolCallsWithoutRecording(second, call); ojson.GetBytesNoCopy(other, "input.#").Int() != 0 {
+		t.Fatal("tool repair crossed caller boundaries")
+	}
+}
+
 func TestResponsesWebsocketToolCacheRetainPreventsOverlappingReleaseDeletion(t *testing.T) {
 	const sessionKey = "tool-cache-overlapping-retain-session"
 	retainResponsesWebsocketToolCaches(sessionKey)
@@ -8229,12 +8247,19 @@ func TestResponsesWebsocketReauthorizesEachTurnAndKeepsSocketOpen(t *testing.T) 
 
 	// The next allowed turn must use the principal from its own authentication.
 	provider.rotated.Store(true)
+	stale := sendTurn(`{"type":"response.create","model":"test-model","previous_response_id":"resp-1","input":[]}`)
+	if ojson.GetBytesNoCopy(stale, "status").Int() != http.StatusConflict || len(executor.Payloads()) != 1 {
+		t.Fatal("a rotated principal could continue the previous caller's response")
+	}
 	msg4 := sendTurn(`{"type":"response.create","model":"test-model","input":[{"type":"message","role":"user","content":"allowed again"}]}`)
 	if got := ojson.GetBytesNoCopy(msg4, "type").String(); got != "response.completed" {
 		t.Fatalf("turn 4 type = %q, want response.completed (%s)", got, msg4)
 	}
 	if got := len(executor.Payloads()); got != 2 {
 		t.Fatalf("executor payloads after allowed turn = %d, want 2", got)
+	}
+	if input := ojson.GetBytesNoCopy(executor.Payloads()[1], "input"); input.Get("#").Int() != 1 || input.Get("0.content").String() != "allowed again" {
+		t.Fatal("a fresh turn inherited the previous caller's transcript")
 	}
 	executor.mu.Lock()
 	scopes := slices.Clone(executor.callerScopes)

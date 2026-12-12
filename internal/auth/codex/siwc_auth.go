@@ -336,7 +336,7 @@ func (o *CodexAuth) RefreshSIWCTokens(ctx context.Context, refreshToken, clientI
 	}
 
 	sfKey := clientID + ":" + refreshToken
-	result, errSF, _ := siwcRefreshGroup.Do(sfKey, func() (any, error) {
+	result, errSF := sharedRefresh(ctx, &siwcRefreshGroup, sfKey, o.abandonable(ctx), func() (any, error) {
 		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
 		defer cancelRefresh()
 		if errReadiness := siwcRefreshReadiness(refreshCtx); errReadiness != nil {

@@ -149,6 +149,14 @@ func (c *websocketToolOutputCache) deleteSession(sessionKey string) {
 	delete(c.sessions, sessionKey)
 }
 
+func websocketToolCacheKey(req *http.Request, callerScope string) string {
+	key := websocketDownstreamSessionKey(req)
+	if key == "" {
+		return ""
+	}
+	return callerScope + ":" + key
+}
+
 func websocketDownstreamSessionKey(req *http.Request) string {
 	if req == nil {
 		return ""

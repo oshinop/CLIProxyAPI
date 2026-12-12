@@ -89,7 +89,7 @@ func TestCodexHTTPHeaderPassthrough_Issue8878(t *testing.T) {
 				wantSingleHeaders := map[string]string{
 					"Thread-Id":             testPrivateID("thread-8878"),
 					"X-Client-Request-Id":   testPrivateID("req-8878"),
-					"X-Codex-Window-Id":     testPrivateID("win-8878:0"),
+					"X-Codex-Window-Id":     testPrivateID("win-8878") + ":0",
 					"X-Codex-Turn-Metadata": `{"turn_id":"` + testPrivateID("turn-8878") + `"}`,
 					"X-Codex-Beta-Features": "responses_websockets,multi_agent",
 					"Version":               "",
@@ -353,7 +353,7 @@ func TestCodexWebsocketHeaderPassthrough_Issue8878(t *testing.T) {
 		got := <-captured
 		for key, want := range map[string]string{
 			"Thread-Id":         testPrivateID("thread-ws-live"),
-			"X-Codex-Window-Id": testPrivateID("win-ws-live:1"),
+			"X-Codex-Window-Id": testPrivateID("win-ws-live") + ":1",
 		} {
 			if val := got.Get(key); val != want {
 				t.Errorf("ws handshake header %s = %q, want %q", key, val, want)

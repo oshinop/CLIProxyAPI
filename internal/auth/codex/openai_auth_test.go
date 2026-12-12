@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"golang.org/x/sync/singleflight"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -28,14 +28,16 @@ func TestNewCodexAuthDoesNotSetRequestTimeout(t *testing.T) {
 
 func TestRefreshTokens_UsesIndependentTimeout(t *testing.T) {
 	resetCodexRefreshGroupForTest()
-	defer resetCodexRefreshGroupForTest()
 
 	callerCtx, cancelCaller := context.WithCancel(context.Background())
-	cancelCaller()
+	defer cancelCaller()
 	var requestDeadline time.Time
+	journal := &completionSignalJournal{RefreshJournal: &memoryRefreshJournal{}, done: make(chan struct{})}
 	auth := &CodexAuth{
+		refreshJournal: journal,
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				cancelCaller()
 				var ok bool
 				requestDeadline, ok = req.Context().Deadline()
 				if !ok {
@@ -55,16 +57,26 @@ func TestRefreshTokens_UsesIndependentTimeout(t *testing.T) {
 	}
 
 	_, err := auth.RefreshTokens(callerCtx, "independent-timeout-token")
-	if err == nil {
-		t.Fatal("expected refresh error")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
+	<-journal.done
 	if requestDeadline.IsZero() || !requestDeadline.After(time.Now()) {
 		t.Fatalf("refresh deadline = %v, want a future deadline", requestDeadline)
 	}
 }
 
+type completionSignalJournal struct {
+	RefreshJournal
+	done chan struct{}
+}
+
+func (j *completionSignalJournal) RefreshComplete(ctx context.Context, key string, receipt []byte) error {
+	defer close(j.done)
+	return j.RefreshJournal.RefreshComplete(ctx, key, receipt)
+}
+
 func resetCodexRefreshGroupForTest() {
-	codexRefreshGroup = singleflight.Group{}
 	processRefreshJournal.mu.Lock()
 	processRefreshJournal.receipts = nil
 	processRefreshJournal.mu.Unlock()
@@ -376,5 +388,151 @@ func TestRefreshTokensWithRetry_TerminalGrantErrorsOnlyAttemptOnce(t *testing.T)
 				t.Fatalf("%s: RefreshTokensWithRetry attempts = %d, want %d", tc.name, got, tc.wantCalls)
 			}
 		})
+	}
+}
+
+func successfulRefreshTransport(calls *int32, started chan<- struct{}, release <-chan struct{}) roundTripFunc {
+	var once sync.Once
+	return func(req *http.Request) (*http.Response, error) {
+		atomic.AddInt32(calls, 1)
+		once.Do(func() { close(started) })
+		<-release
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}`)),
+			Header:     make(http.Header),
+			Request:    req,
+		}, nil
+	}
+}
+
+func TestRefreshTokens_CanceledCallerDoesNotWaitOrStartSecondRotation(t *testing.T) {
+	resetCodexRefreshGroupForTest()
+	t.Cleanup(resetCodexRefreshGroupForTest)
+
+	var calls int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	auth := &CodexAuth{refreshJournal: &memoryRefreshJournal{}, httpClient: &http.Client{Transport: successfulRefreshTransport(&calls, started, release)}}
+
+	ownerDone := make(chan error, 1)
+	go func() {
+		_, errRefresh := auth.RefreshTokens(context.Background(), "cancel-shared-token")
+		ownerDone <- errRefresh
+	}()
+	<-started
+
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, errRefresh := auth.RefreshTokens(waiterCtx, "cancel-shared-token")
+		waiterDone <- errRefresh
+	}()
+	cancelWaiter()
+	if errWaiter := <-waiterDone; !errors.Is(errWaiter, context.Canceled) {
+		t.Fatalf("canceled waiter error = %v, want context.Canceled", errWaiter)
+	}
+
+	close(release)
+	if errOwner := <-ownerDone; errOwner != nil {
+		t.Fatalf("owner refresh failed: %v", errOwner)
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+}
+
+func TestRefreshTokens_CanceledOwnerStillRecordsRotationForNextCaller(t *testing.T) {
+	resetCodexRefreshGroupForTest()
+	t.Cleanup(resetCodexRefreshGroupForTest)
+
+	var calls int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	auth := &CodexAuth{refreshJournal: &memoryRefreshJournal{}, httpClient: &http.Client{Transport: successfulRefreshTransport(&calls, started, release)}}
+
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	ownerDone := make(chan error, 1)
+	go func() {
+		_, errRefresh := auth.RefreshTokens(ownerCtx, "cancel-owner-token")
+		ownerDone <- errRefresh
+	}()
+	<-started
+	cancelOwner()
+	if errOwner := <-ownerDone; !errors.Is(errOwner, context.Canceled) {
+		t.Fatalf("canceled owner error = %v, want context.Canceled", errOwner)
+	}
+
+	nextDone := make(chan *CodexTokenData, 1)
+	nextErr := make(chan error, 1)
+	go func() {
+		tokenData, errRefresh := auth.RefreshTokens(context.Background(), "cancel-owner-token")
+		nextDone <- tokenData
+		nextErr <- errRefresh
+	}()
+	close(release)
+	if errNext := <-nextErr; errNext != nil {
+		t.Fatalf("next caller failed: %v", errNext)
+	}
+	if tokenData := <-nextDone; tokenData == nil || tokenData.RefreshToken != "new-refresh" {
+		t.Fatalf("next caller token data = %#v", tokenData)
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+
+	tokenData, errAgain := auth.RefreshTokens(context.Background(), "cancel-owner-token")
+	if errAgain != nil || tokenData == nil || tokenData.RefreshToken != "new-refresh" {
+		t.Fatalf("receipt replay = %#v, %v", tokenData, errAgain)
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("upstream calls after receipt replay = %d, want 1", got)
+	}
+}
+
+func TestRefreshTokens_PreCanceledCallerSendsNothing(t *testing.T) {
+	resetCodexRefreshGroupForTest()
+	t.Cleanup(resetCodexRefreshGroupForTest)
+
+	var calls int32
+	auth := &CodexAuth{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		atomic.AddInt32(&calls, 1)
+		return nil, io.EOF
+	})}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, errRefresh := auth.RefreshTokens(ctx, "pre-canceled-token"); !errors.Is(errRefresh, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", errRefresh)
+	}
+	if got := atomic.LoadInt32(&calls); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+}
+
+func TestRefreshTokens_JournalLessOwnerWaitsToReturnRotatedTokens(t *testing.T) {
+	resetCodexRefreshGroupForTest()
+	t.Cleanup(resetCodexRefreshGroupForTest)
+
+	var calls int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	auth := &CodexAuth{httpClient: &http.Client{Transport: successfulRefreshTransport(&calls, started, release)}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	type outcome struct {
+		data *CodexTokenData
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		data, errRefresh := auth.RefreshTokens(ctx, "journal-less-token")
+		done <- outcome{data, errRefresh}
+	}()
+	<-started
+	cancel()
+	close(release)
+	got := <-done
+	if got.err != nil || got.data == nil || got.data.RefreshToken != "new-refresh" {
+		t.Fatalf("owner result = %#v, %v; want rotated token", got.data, got.err)
 	}
 }

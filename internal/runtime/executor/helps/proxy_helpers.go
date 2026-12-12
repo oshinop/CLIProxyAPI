@@ -83,6 +83,7 @@ type proxyPoolKey struct {
 	idle        time.Duration
 	max         int
 	invalidIdle string
+	handshake   time.Duration
 }
 
 // proxyPoolKind separates transports that cannot share a pool. The standard
@@ -232,6 +233,10 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 	if !enabled {
 		return nil, false
 	}
+	return pooledTransportWithSettings(kind, settings, 0, proxyURL, cfg, auth, build)
+}
+
+func pooledTransportWithSettings(kind proxyPoolKind, settings config.ProxyConnectionPoolConfig, handshake time.Duration, proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth, build func() (*http.Transport, error)) (*http.Transport, bool) {
 	setting, errParse := proxyutil.Parse(proxyURL)
 	if errParse != nil {
 		return nil, false
@@ -246,24 +251,9 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 			return nil, false
 		}
 	}
-	idle := proxyPoolDefaultIdleConnTimeout
-	invalidIdle := ""
-	if raw := strings.TrimSpace(settings.IdleConnTimeout); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil {
-			if d <= 0 {
-				return unpooledTransport(build), true
-			}
-			idle = d
-		} else {
-			invalidIdle = raw
-		}
-	}
-	max := proxyPoolDefaultMaxIdleConnsPerHost
-	if settings.MaxIdleConnsPerHost != nil {
-		if *settings.MaxIdleConnsPerHost <= 0 {
-			return unpooledTransport(build), true
-		}
-		max = *settings.MaxIdleConnsPerHost
+	idle, max, invalidIdle, bounded := proxyPoolBounds(settings)
+	if !bounded {
+		return unpooledTransport(build), true
 	}
 	var publisher uint64
 	if cfg != nil {
@@ -278,6 +268,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 		idle:        idle,
 		max:         max,
 		invalidIdle: invalidIdle,
+		handshake:   handshake,
 	}
 	// Only a snapshot that carries a retired generation is fenced. Generation 0 means
 	// the config was never published through the SDK generation fence (direct api
@@ -327,6 +318,28 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 		return nil, true
 	}
 	return tr, true
+}
+
+func proxyPoolBounds(settings config.ProxyConnectionPoolConfig) (idle time.Duration, max int, invalidIdle string, bounded bool) {
+	idle = proxyPoolDefaultIdleConnTimeout
+	if raw := strings.TrimSpace(settings.IdleConnTimeout); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			if d <= 0 {
+				return 0, 0, "", false
+			}
+			idle = d
+		} else {
+			invalidIdle = raw
+		}
+	}
+	max = proxyPoolDefaultMaxIdleConnsPerHost
+	if settings.MaxIdleConnsPerHost != nil {
+		if *settings.MaxIdleConnsPerHost <= 0 {
+			return 0, 0, "", false
+		}
+		max = *settings.MaxIdleConnsPerHost
+	}
+	return idle, max, invalidIdle, true
 }
 
 // resolveProxyPoolSettings resolves the pooling settings carried by one api-key

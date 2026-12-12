@@ -199,13 +199,13 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		normalizeCodexClientTools(doc, e.cfg, auth, opts, req.Model, !useSIWC)
 	}
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc, auth, useSIWC)
 	if errReplay != nil {
 		return resp, errReplay
 	}
 	sanitizeOpenAIResponsesReasoningEncryptedContentWithCompatModelAndBaseURLDoc(ctx, "codex executor", doc, isCompat, targetModel, baseURL)
 
-	sessionInstructions, errSession := helps.PrepareCodexSessionInstructions(ctx, doc, req, opts, nil, nil, isCompactionSummary)
+	sessionInstructions, errSession := helps.PrepareCodexSessionInstructions(ctx, doc, auth, useSIWC, req, opts, nil, nil, isCompactionSummary)
 	if errSession != nil {
 		return resp, errSession
 	}
@@ -234,7 +234,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, useSIWC))
+	e.privacy.ProtectHeaders(httpReq.Header, codexIdentity(e.cfg, auth, useSIWC))
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, httpReq.Header, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}
@@ -255,7 +255,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		AuthType:  authType,
 		AuthValue: authValue,
 	})
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewCodexHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, nil)
 	if err != nil {
@@ -531,7 +531,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
-	helps.ProtectCodexHeaders(httpReq.Header, codexIdentity(e.cfg, auth, codexUseSIWCForRequest(ctx, auth, opts.Headers)))
+	e.privacy.ProtectHeaders(httpReq.Header, codexIdentity(e.cfg, auth, codexUseSIWCForRequest(ctx, auth, opts.Headers)))
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID
@@ -549,7 +549,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		AuthType:  authType,
 		AuthValue: authValue,
 	})
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewCodexHTTPClient(ctx, e.cfg, auth, 0)
 	httpClient = reporter.TrackHTTPClient(httpClient)
 	httpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, nil)
 	if err != nil {

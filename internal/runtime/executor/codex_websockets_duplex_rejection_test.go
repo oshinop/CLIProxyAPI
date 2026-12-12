@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	translator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -219,7 +220,7 @@ func TestCodexDuplexLaterInvalidSignatureClearsReplay(t *testing.T) {
 				first, rejected := request("first"), request("rejected")
 				opts := core.Options{SourceFormat: translator.FromString("claude"), Metadata: map[string]any{core.ExecutionSessionMetadataKey: t.Name()}}
 				for _, session := range []string{"first", "rejected", "unrelated"} {
-					scope := "claude:" + session + ":agent:main"
+					scope := helps.CodexCredentialKey(credential, false, "claude:"+session+":agent:main")
 					if !internalcache.CacheCodexReasoningReplayItem(model, scope, []byte(`{"type":"reasoning","summary":[],"encrypted_content":"`+encrypted+`"}`)) {
 						t.Fatal("cache seed failed")
 					}
@@ -240,11 +241,11 @@ func TestCodexDuplexLaterInvalidSignatureClearsReplay(t *testing.T) {
 					}
 					if event == "response.failed" || event == "error" {
 						failed = true
-						if _, ok := internalcache.GetCodexReasoningReplayItem(model, "claude:rejected:agent:main"); ok {
+						if _, ok := internalcache.GetCodexReasoningReplayItem(model, helps.CodexCredentialKey(credential, false, "claude:rejected:agent:main")); ok {
 							t.Error("rejected scope retained invalid reasoning")
 						}
 						for _, session := range []string{"first", "unrelated"} {
-							if _, ok := internalcache.GetCodexReasoningReplayItem(model, "claude:"+session+":agent:main"); !ok {
+							if _, ok := internalcache.GetCodexReasoningReplayItem(model, helps.CodexCredentialKey(credential, false, "claude:"+session+":agent:main")); !ok {
 								t.Errorf("cleared unrelated scope %s", session)
 							}
 						}

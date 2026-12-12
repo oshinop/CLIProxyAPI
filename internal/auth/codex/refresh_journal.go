@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"golang.org/x/sync/singleflight"
 )
 
 // RefreshJournal records consumption before sending a refresh grant. Claims never
@@ -115,6 +116,26 @@ func WithRefreshJournal(ctx context.Context, journal RefreshJournal) context.Con
 
 // SetRefreshJournal configures the journal for callers outside the auth manager.
 func (o *CodexAuth) SetRefreshJournal(journal RefreshJournal) { o.refreshJournal = journal }
+
+func (o *CodexAuth) abandonable(ctx context.Context) bool {
+	return o.journal(ctx) != &processRefreshJournal
+}
+
+func sharedRefresh(ctx context.Context, group *singleflight.Group, key string, abandonable bool, run func() (any, error)) (any, error) {
+	if errCtx := ctx.Err(); errCtx != nil {
+		return nil, errCtx
+	}
+	var abandon <-chan struct{}
+	if abandonable {
+		abandon = ctx.Done()
+	}
+	select {
+	case result := <-group.DoChan(key, run):
+		return result.Val, result.Err
+	case <-abandon:
+		return nil, ctx.Err()
+	}
+}
 
 func refreshGrantKey(clientID, token string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(clientID+"\x00"+token)))

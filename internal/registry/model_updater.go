@@ -77,8 +77,11 @@ func StartModelsUpdater(ctx context.Context) {
 // whose model definitions differ. Gemini changes affect both Gemini protocols,
 // while Codex tiers (free/team/plus/pro) are grouped under one "codex" provider.
 func detectChangedProviders(oldData, newData *staticModelsJSON) []string {
-	if oldData == nil || newData == nil {
+	if newData == nil {
 		return nil
+	}
+	if oldData == nil {
+		oldData = &staticModelsJSON{}
 	}
 
 	type section struct {

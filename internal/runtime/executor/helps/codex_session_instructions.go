@@ -12,6 +12,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/kvstore"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -138,7 +139,7 @@ func codexInstructionKey(req cliproxyexecutor.Request, opts cliproxyexecutor.Opt
 	if sessionID == "" {
 		return ""
 	}
-	return "cpa:codex:session-instructions:v1:" + kvstore.HashKeyPart(caller) + ":" + kvstore.HashKeyPart(sessionID)
+	return "cpa:codex:session-instructions:v2:" + kvstore.HashKeyPart(caller) + ":" + kvstore.HashKeyPart(sessionID)
 }
 
 func CodexSessionInstructionErrorStatus(err error) int {
@@ -209,9 +210,27 @@ func codexInstructionFieldsUnique(root ojson.Result, fields ...string) bool {
 	return unique
 }
 
+func CodexCredentialKey(auth *cliproxyauth.Auth, siwc bool, session string) string {
+	if session == "" {
+		return ""
+	}
+	owner := proxyPoolScope(auth)
+	if owner == proxyPoolAnonymousScope {
+		return ""
+	}
+	if account, ok := auth.Metadata["account_id"].(string); ok && account != "" && auth.ID != "" && auth.Attributes["api_key"] == "" {
+		owner = auth.ID + "\x00" + account
+	}
+	owner = auth.Attributes["base_url"] + "\x00" + owner
+	if siwc {
+		owner = "siwc:" + owner
+	}
+	return session + ":" + kvstore.HashKeyPart(owner)
+}
+
 // PrepareCodexSessionInstructions runs after built-in payload transformations and
 // before payload rules. A nil chain means the consumer has no upstream WS proof.
-func PrepareCodexSessionInstructions(ctx context.Context, doc *ojson.Doc, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, chain *CodexInstructionChain, conn *websocket.Conn, summary bool) (CodexInstructionTurn, error) {
+func PrepareCodexSessionInstructions(ctx context.Context, doc *ojson.Doc, auth *cliproxyauth.Auth, siwc bool, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, chain *CodexInstructionChain, conn *websocket.Conn, summary bool) (CodexInstructionTurn, error) {
 	var turn CodexInstructionTurn
 	if opts.SourceFormat != sdktranslator.FormatOpenAIResponse {
 		return turn, nil
@@ -296,7 +315,11 @@ func PrepareCodexSessionInstructions(ctx context.Context, doc *ojson.Doc, req cl
 	if mode == "start" && !incremental {
 		candidate = current
 	}
-	baseline, errLoad := codexSessionInstructions.load(ctx, turn.key, candidate)
+	storageKey := CodexCredentialKey(auth, siwc, turn.key)
+	if storageKey == "" {
+		return turn, errCodexSessionInstructionMissing
+	}
+	baseline, errLoad := codexSessionInstructions.load(ctx, storageKey, candidate)
 	if errLoad != nil {
 		if mode == "start" && candidate == "" && errors.Is(errLoad, errCodexSessionInstructionMissing) {
 			return turn, errCodexSessionInstructionStart

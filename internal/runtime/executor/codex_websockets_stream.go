@@ -289,6 +289,10 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				AuthValue: authValue,
 			})
 			recordAPIWebsocketHandshake(ctx, e.cfg, respHSRetry)
+			upstreamHeaders = nil
+			if respHSRetry != nil {
+				upstreamHeaders = respHSRetry.Header.Clone()
+			}
 			reporter.StartResponseTTFT()
 			prepared.sessionReceipt = sess.sessionInstructions.Sent(conn, prepared.sessionInstructions)
 			cliproxyexecutor.MarkUpstreamAttempt(ctx)
@@ -1002,7 +1006,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	normalizeCodexClientTools(doc, e.cfg, auth, opts, req.Model, !useSIWC)
 	multiAgentV2Conflict := helps.HasCodexMultiAgentV2NamespaceConflictDoc(doc)
 	optimizeMultiAgentV2 := helps.OptimizeCodexMultiAgentV2RequestForAuthDoc(doc, ctx, opts.Headers, e.cfg, auth, isCompat)
-	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc)
+	replayScope, _, errReplay := applyCodexReasoningReplayCacheRequiredDoc(ctx, from, req, opts, doc, auth, useSIWC)
 	if errReplay != nil {
 		return nil, errReplay
 	}
@@ -1038,7 +1042,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if errSession != nil {
 		return nil, errSession
 	}
-	if errPrivate := helps.ProtectCodexPayload(doc); errPrivate != nil {
+	if errPrivate := e.privacy.ProtectPayload(doc); errPrivate != nil {
 		return nil, errPrivate
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
@@ -1053,7 +1057,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, preserveNativeOutput, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
 	applyModelHeaderOverrides(wsHeaders, upstreamModel, e.cfg, auth)
-	helps.ProtectCodexHeaders(wsHeaders, codexIdentity(e.cfg, auth, useSIWC))
+	e.privacy.ProtectHeaders(wsHeaders, codexIdentity(e.cfg, auth, useSIWC))
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate
 	}

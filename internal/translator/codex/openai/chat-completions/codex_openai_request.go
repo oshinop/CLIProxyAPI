@@ -47,8 +47,12 @@ func convertOpenAIRequestToResponses(modelName string, inputRawJSON []byte, stre
 	root := util.ParseGJSONBytesNoCopy(rawJSON)
 	tools := root.Get("tools")
 	toolResults := tools.Array()
-	// Start with empty JSON object
-	outDoc := ojson.NewDocString(`{"instructions":""}`)
+	outDoc := ojson.NewDocString(`{}`)
+	if !codex {
+		_ = outDoc.Set("instructions", "")
+	} else if instructions := root.Get("instructions"); instructions.Type == ojson.String {
+		_ = outDoc.Set("instructions", instructions.String())
+	}
 
 	// Stream must be set to true
 	_ = outDoc.Set("stream", stream)

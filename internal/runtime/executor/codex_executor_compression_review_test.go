@@ -37,7 +37,7 @@ func TestCodexImageCompressionRejectedFallback(t *testing.T) {
 							if errDecode != nil {
 								t.Fatal(errDecode)
 							}
-							return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("compression rejected"))}, nil
+							return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":"unsupported_content_encoding"}}`))}, nil
 						}
 						if !direct && !bytes.Equal(wire, firstPlain) {
 							t.Error("retry changed the final business payload")

@@ -147,7 +147,7 @@ func (e *CodexExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth
 	if err := e.PrepareRequest(httpReq, auth); err != nil {
 		return nil, err
 	}
-	httpClient := helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0)
+	httpClient := helps.NewCodexHTTPClient(ctx, e.cfg, auth, 0)
 	return httpClient.Do(httpReq)
 }
 
@@ -205,7 +205,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if !helps.IsCodexClientPayload(cliproxyexecutor.Options{SourceFormat: from, Headers: headers}) {
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
-	if errPrivate := helps.ProtectCodexPayload(doc); errPrivate != nil {
+	if errPrivate := e.privacy.ProtectPayload(doc); errPrivate != nil {
 		return nil, nil, errPrivate
 	}
 	helps.FinalizePayloadDoc(ctx, doc)
@@ -221,7 +221,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		!codexAuthUsesAPIKey(auth) && !codexUseSIWCForRequest(ctx, auth, headers) &&
 		len(rawJSON) >= e.cfg.Codex.RequestCompressionMinBytes() {
 		parsedURL, errParse := neturl.Parse(url)
-		if errParse == nil && strings.EqualFold(parsedURL.Hostname(), "chatgpt.com") && strings.HasPrefix(parsedURL.Path, "/backend-api/codex/") {
+		if errParse == nil && parsedURL.Scheme == "https" && strings.EqualFold(parsedURL.Hostname(), "chatgpt.com") && strings.HasPrefix(parsedURL.Path, "/backend-api/codex/") {
 			encoder, errNewWriter := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 			if errNewWriter == nil {
 				compressed := encoder.EncodeAll(rawJSON, nil)
@@ -334,7 +334,32 @@ func decodeCodexUpstreamResponse(resp *http.Response) error {
 	return nil
 }
 
-// doCodexRequest retries a rejected zstd body once without rerunning payload rules.
+func codexEncodingRejected(resp *http.Response) (bool, error) {
+	if resp.StatusCode == http.StatusUnsupportedMediaType {
+		return true, nil
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		return false, nil
+	}
+	const maxEncodingError = 4096
+	prefix, err := io.ReadAll(io.LimitReader(resp.Body, maxEncodingError+1))
+	if err != nil {
+		_ = resp.Body.Close()
+		return false, err
+	}
+	if len(prefix) <= maxEncodingError && ojson.ValidBytes(prefix) {
+		switch ojson.GetBytesNoCopy(prefix, "error.code").String() {
+		case "unsupported_content_encoding", "invalid_content_encoding":
+			return true, nil
+		}
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(prefix), resp.Body), resp.Body}
+	return false, nil
+}
+
 func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte, responseReady func(*http.Response)) (*http.Response, error) {
 	alignCodexContentEncoding(req)
 	compressed := req.Header.Get("Content-Encoding") == "zstd"
@@ -348,7 +373,14 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	if errDecode := decodeCodexUpstreamResponse(resp); errDecode != nil {
 		return nil, errDecode
 	}
-	if !compressed || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType) {
+	if !compressed {
+		return resp, nil
+	}
+	rejected, errCheck := codexEncodingRejected(resp)
+	if errCheck != nil {
+		return nil, errCheck
+	}
+	if !rejected {
 		return resp, nil
 	}
 	if errClose := resp.Body.Close(); errClose != nil {

@@ -92,6 +92,13 @@ func TestCodexSessionInstructionsHTTP(t *testing.T) {
 				default:
 				}
 			}
+			otherAuth := tcAuth(server.URL)
+			otherAuth.ID = "another-credential"
+			_, errReuse := exec.Execute(t.Context(), otherAuth, req, opts)
+			var conflict interface{ StatusCode() int }
+			if !errors.As(errReuse, &conflict) || conflict.StatusCode() != http.StatusConflict {
+				t.Fatal("another credential could reuse saved instructions")
+			}
 			other := managedInstructionsOptions(t)
 			other.Metadata[core.CallerScopeMetadataKey] = "different-caller"
 			check(req, other, http.StatusConflict)

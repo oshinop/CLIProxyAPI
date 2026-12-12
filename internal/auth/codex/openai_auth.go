@@ -210,7 +210,7 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 		ctx = context.Background()
 	}
 
-	result, err, _ := codexRefreshGroup.Do(refreshToken, func() (interface{}, error) {
+	result, err := sharedRefresh(ctx, &codexRefreshGroup, refreshToken, o.abandonable(ctx), func() (interface{}, error) {
 		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
 		defer cancelRefresh()
 		if errReadiness := codexRefreshReadiness(refreshCtx, "Codex"); errReadiness != nil {
