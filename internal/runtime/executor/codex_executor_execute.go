@@ -59,9 +59,9 @@ func codexCompactionSummaryFromContext(ctx context.Context) bool {
 	return codexCompactionSummaryStateFromContext(ctx) != nil
 }
 
-func rejectSyntheticCompactionPreviousResponseID(ctx context.Context, payload []byte) error {
+func validateCodexParent(ctx context.Context, payload []byte, upstreamWebsocket bool) error {
 	prevID := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "previous_response_id").String())
-	if !helps.RecognizedResponsesCompactionResponseID(prevID) {
+	if prevID == "" || (upstreamWebsocket && !helps.RecognizedResponsesCompactionResponseID(prevID)) {
 		return nil
 	}
 	if cliproxyexecutor.DownstreamWebsocket(ctx) {
@@ -71,8 +71,10 @@ func rejectSyntheticCompactionPreviousResponseID(ctx context.Context, payload []
 		}
 	}
 	return statusErr{
-		code: http.StatusBadRequest,
-		msg:  "previous_response_id references a local compaction response; resend full conversation input without previous_response_id",
+		code:          http.StatusConflict,
+		requestScoped: true,
+		requestStop:   true,
+		msg:           `{"error":{"message":"Codex HTTP cannot resolve previous_response_id; resend full conversation input without previous_response_id","type":"invalid_request_error","code":"previous_response_not_found","param":"previous_response_id"}}`,
 	}
 }
 
@@ -135,7 +137,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	if !codexCompactionSummaryFromContext(ctx) && e.shouldCompactCompatResponsesTrigger(isCompat, req, opts) {
 		return e.executeCodexResponsesCompaction(ctx, auth, req, opts)
 	}
-	if errPrev := rejectSyntheticCompactionPreviousResponseID(ctx, req.Payload); errPrev != nil {
+	if errPrev := validateCodexParent(ctx, req.Payload, false); errPrev != nil {
 		return resp, errPrev
 	}
 
@@ -233,10 +235,14 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		reporter.SetUpstreamModel(upstreamModel)
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
+	opts.Headers, err = codexHTTPFrameHeaders(ctx, opts.Headers, doc, useSIWC)
+	if err != nil {
+		return resp, err
+	}
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-		applyModelHeaderOverrides(request.Header, upstreamModel)
+		applyModelHeaderOverrides(request.Header, upstreamModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
@@ -301,6 +307,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 
 		eventData := bytes.TrimSpace(line[5:])
 		eventData = helps.RestoreCodexMultiAgentV2Response(eventData, optimizeMultiAgentV2)
+		eventData = normalizeCodexWebsocketCompletion(eventData)
 		reporter.ObserveResponseModel(eventData)
 		eventType := ojson.GetBytesNoCopy(eventData, "type").String()
 
@@ -535,7 +542,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, false, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, baseModel, upstreamBody, opts.Headers)
-		applyModelHeaderOverrides(request.Header, baseModel)
+		applyModelHeaderOverrides(request.Header, baseModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

@@ -3949,6 +3949,48 @@ func TestResponsesWebsocketClosesForHTTPReplayWhenWebsocketEligibilityChanges(t 
 	}
 }
 
+func TestResponsesWebsocketHTTPRejectsStaleParent(t *testing.T) {
+	const model = "replay-parent-model"
+	executor := &websocketDirectCaptureExecutor{provider: "codex"}
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(executor)
+	auth := &coreauth.Auth{ID: "replay-parent-auth", Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "false"}}
+	if _, err := manager.Register(t.Context(), auth); err != nil {
+		t.Fatal(err)
+	}
+	registry.GetGlobalRegistry().RegisterClient(auth.ID, auth.Provider, []*registry.ModelInfo{{ID: model}})
+	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+	h := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager))
+	router := gin.New()
+	router.GET("/v1/responses", h.ResponsesWebsocket)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	for _, step := range []struct{ parent, want string }{
+		{"", "resp-1"}, {"resp-1", "resp-2"}, {"resp-1", ""}, {"missing", ""}, {"resp-2", "resp-3"},
+	} {
+		frame := fmt.Sprintf(`{"type":"response.create","model":%q,"previous_response_id":%q,"input":[{"type":"message","role":"user","content":"hello"}]}`, model, step.parent)
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.want == "" {
+			if ojson.GetBytes(data, "error.code").String() != "previous_response_not_found" || ojson.GetBytes(data, "status").Int() != http.StatusConflict || len(executor.Payloads()) != 2 {
+				t.Fatalf("parent %q should fail before replay: %s", step.parent, data)
+			}
+		} else if got := ojson.GetBytes(data, "response.id").String(); got != step.want {
+			t.Fatalf("parent %q: want %s, got %s", step.parent, step.want, data)
+		}
+	}
+}
+
 func TestResponsesWebsocketRejectsUnknownPreviousResponseOnNewSocket(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

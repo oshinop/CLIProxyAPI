@@ -62,6 +62,25 @@ func collectCodexOutputItemDone(eventData []byte, outputItemsByIndex map[int64][
 	*outputItemsFallback = append(*outputItemsFallback, []byte(itemResult.Raw))
 }
 
+func sameCodexOutputItem(item, streamed ojson.Result) bool {
+	kind := item.Get("type").String()
+	if kind == "" || kind != streamed.Get("type").String() {
+		return false
+	}
+	if callID := item.Get("call_id").String(); callID != "" {
+		return callID == streamed.Get("call_id").String()
+	}
+	switch kind {
+	case "message":
+		content := item.Get("content")
+		return content.IsArray() && content.Raw == streamed.Get("content").Raw && item.Get("role").String() == streamed.Get("role").String()
+	case "reasoning":
+		encrypted := item.Get("encrypted_content").String()
+		return encrypted != "" && encrypted == streamed.Get("encrypted_content").String()
+	}
+	return false
+}
+
 func hydrateCodexCompletedOutputItemIDs(eventData []byte, outputItems []ojson.Result, outputItemsByIndex map[int64][]byte) []byte {
 	var doc *ojson.Doc
 	changed := false
@@ -80,6 +99,10 @@ func hydrateCodexCompletedOutputItemIDs(eventData []byte, outputItems []ojson.Re
 			continue
 		}
 
+		if !sameCodexOutputItem(outputItem, util.ParseGJSONBytesNoCopy(completedItem)) {
+			continue
+		}
+
 		if doc == nil {
 			doc = ojson.NewDoc(eventData)
 		}
@@ -95,11 +118,15 @@ func hydrateCodexCompletedOutputItemIDs(eventData []byte, outputItems []ojson.Re
 
 func patchCodexCompletedOutput(eventData []byte, outputItemsByIndex map[int64][]byte, outputItemsFallback [][]byte) []byte {
 	outputResult := ojson.GetBytesNoCopy(eventData, "response.output")
-	if outputResult.Exists() && outputResult.IsArray() && len(outputResult.Array()) > 0 {
-		return hydrateCodexCompletedOutputItemIDs(eventData, outputResult.Array(), outputItemsByIndex)
+	outputItems := outputResult.Array()
+	if outputResult.IsArray() && len(outputItems) > 0 {
+		if len(outputItems) != len(outputItemsByIndex) || len(outputItemsFallback) != 0 {
+			return eventData
+		}
+		return hydrateCodexCompletedOutputItemIDs(eventData, outputItems, outputItemsByIndex)
 	}
 
-	shouldPatchOutput := (!outputResult.Exists() || !outputResult.IsArray() || len(outputResult.Array()) == 0) && (len(outputItemsByIndex) > 0 || len(outputItemsFallback) > 0)
+	shouldPatchOutput := len(outputItemsByIndex) > 0 || len(outputItemsFallback) > 0
 	if !shouldPatchOutput {
 		return eventData
 	}

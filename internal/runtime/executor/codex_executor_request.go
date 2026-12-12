@@ -26,6 +26,7 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -379,8 +380,37 @@ func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, s
 	applyCodexHeadersWithSIWC(r, auth, codexUseSIWCForRequest(r.Context(), auth, ginHeaders), token, stream, cfg, ginHeaders)
 }
 
-// applyModelHeaderOverrides forces models.json config.override_header onto upstream headers.
-func applyModelHeaderOverrides(headers http.Header, modelName string) {
+func codexHTTPFrameHeaders(ctx context.Context, headers http.Header, doc *ojson.Doc, useSIWC bool) (http.Header, error) {
+	if useSIWC || !cliproxyexecutor.DownstreamWebsocket(ctx) {
+		return headers, nil
+	}
+	lite := isCodexResponsesLiteRequestDoc(doc, nil)
+	state := doc.Get("client_metadata.x-codex-turn-state")
+	if !lite && !state.Exists() {
+		return headers, nil
+	}
+	if state.Exists() && (state.Type != ojson.String || !httpguts.ValidHeaderFieldValue(state.String())) {
+		return nil, statusErr{code: http.StatusBadRequest, msg: "invalid client_metadata.x-codex-turn-state"}
+	}
+	if headers == nil {
+		if ginCtx, ok := ctx.Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+			headers = ginCtx.Request.Header
+		}
+	}
+	frame := headers.Clone()
+	if frame == nil {
+		frame = make(http.Header)
+	}
+	if lite {
+		frame.Set(codexResponsesLiteHeader, "true")
+	}
+	if state.Exists() {
+		frame.Set("X-Codex-Turn-State", state.String())
+	}
+	return frame, nil
+}
+
+func applyModelHeaderOverrides(headers http.Header, modelName string, cfg *config.Config, auth *cliproxyauth.Auth) {
 	if headers == nil {
 		return
 	}
@@ -388,10 +418,14 @@ func applyModelHeaderOverrides(headers http.Header, modelName string) {
 	if len(overrides) == 0 {
 		return
 	}
+	preserveIdentity := isCodexCloakingDisabled(cfg, auth)
 	for key, value := range overrides {
+		if preserveIdentity && (strings.EqualFold(key, "User-Agent") || strings.EqualFold(key, "Originator")) {
+			continue
+		}
 		headers.Set(key, value)
 	}
-	if strings.Contains(headers.Get("User-Agent"), "Mac OS") && codexSessionHeaderValue(headers) == "" {
+	if !preserveIdentity && strings.Contains(headers.Get("User-Agent"), "Mac OS") && codexSessionHeaderValue(headers) == "" {
 		headers.Set("Session_id", uuid.NewString())
 	}
 }
@@ -566,7 +600,12 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
 
 	cfgUserAgent, _ := codexHeaderDefaults(cfg, auth)
-	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+	disabled := isCodexCloakingDisabled(cfg, auth)
+	fallback := codexUserAgent
+	if disabled {
+		fallback = ""
+	}
+	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, fallback)
 
 	if stream {
 		r.Header.Set("Accept", "text/event-stream")
@@ -578,7 +617,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	isAPIKey := codexAuthUsesAPIKey(auth)
 	if originator := strings.TrimSpace(ginHeaders.Get("Originator")); originator != "" {
 		r.Header.Set("Originator", originator)
-	} else if !isAPIKey {
+	} else if !isAPIKey && !disabled {
 		r.Header.Set("Originator", codexOriginator)
 	}
 	if !isAPIKey {
@@ -593,7 +632,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(r, attrs, ginHeaders)
-	applyCodexCloakingHeaders(r.Header, cfg, auth)
+	applyCodexCloakingHeaders(r.Header, cfg, disabled)
 }
 
 const codexRoutingHintHeader = "X-Codex-Routing-Hint"
@@ -668,8 +707,8 @@ func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
 	return false
 }
 
-func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth) {
-	if headers == nil || cfg == nil || isCodexCloakingDisabled(cfg, auth) {
+func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, disabled bool) {
+	if headers == nil || cfg == nil || disabled {
 		return
 	}
 	headers.Set("User-Agent", codexUserAgent)

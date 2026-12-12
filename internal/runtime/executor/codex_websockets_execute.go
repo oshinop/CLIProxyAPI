@@ -34,7 +34,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if e.shouldCompactCompatResponsesTrigger(isCompat, req, opts) {
 		return e.CodexExecutor.executeCodexResponsesCompaction(ctx, auth, req, opts)
 	}
-	if errPrev := rejectSyntheticCompactionPreviousResponseID(ctx, req.Payload); errPrev != nil {
+	if errPrev := validateCodexParent(ctx, req.Payload, true); errPrev != nil {
 		return resp, errPrev
 	}
 	apiKey, baseURL := codexCredsForRequest(ctx, auth, opts.Headers)
@@ -164,7 +164,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	reporter.SetTranslatedReasoningEffort(body, to.String())
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
-	applyModelHeaderOverrides(wsHeaders, upstreamModel)
+	applyModelHeaderOverrides(wsHeaders, upstreamModel, e.cfg, auth)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(doc, wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}

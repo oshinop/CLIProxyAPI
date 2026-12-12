@@ -1875,7 +1875,7 @@ func TestApplyModelHeaderOverridesFromModelConfig(t *testing.T) {
 	}
 
 	applyCodexHeaders(req, auth, "oauth-token", true, cfg)
-	applyModelHeaderOverrides(req.Header, "gpt-5.6-luna")
+	applyModelHeaderOverrides(req.Header, "gpt-5.6-luna", cfg, auth)
 
 	if got := req.Header.Get("User-Agent"); got != wantUA {
 		t.Fatalf("User-Agent = %q, want %q", got, wantUA)
@@ -1884,7 +1884,7 @@ func TestApplyModelHeaderOverridesFromModelConfig(t *testing.T) {
 		t.Fatal("expected Session_id to be set for Mac OS User-Agent override")
 	}
 
-	applyModelHeaderOverrides(req.Header, "gpt-5.4")
+	applyModelHeaderOverrides(req.Header, "gpt-5.4", cfg, auth)
 	if got := req.Header.Get("User-Agent"); got != wantUA {
 		t.Fatalf("User-Agent after no-op override = %q, want %q", got, wantUA)
 	}
@@ -1910,7 +1910,13 @@ func TestApplyModelHeaderOverridesMultipleHeaders(t *testing.T) {
 	headers.Set("Originator", "old-origin")
 	headers.Set("X-Test-Header", "old-value")
 
-	applyModelHeaderOverrides(headers, "test-override-headers-model")
+	optedOut := headers.Clone()
+	applyModelHeaderOverrides(optedOut, "test-override-headers-model", &config.Config{Codex: config.CodexConfig{DisableCodexCloaking: true}}, nil)
+	if optedOut.Get("User-Agent") != "old-ua" || optedOut.Get("Originator") != "old-origin" || optedOut.Get("X-Test-Header") != "forced-value" {
+		t.Fatalf("identity opt-out must preserve other model overrides: %v", optedOut)
+	}
+
+	applyModelHeaderOverrides(headers, "test-override-headers-model", nil, nil)
 
 	if got := headers.Get("User-Agent"); got != "custom-ua/1.0" {
 		t.Fatalf("User-Agent = %q, want custom-ua/1.0", got)
@@ -1920,6 +1926,20 @@ func TestApplyModelHeaderOverridesMultipleHeaders(t *testing.T) {
 	}
 	if got := headers.Get("X-Test-Header"); got != "forced-value" {
 		t.Fatalf("X-Test-Header = %q, want forced-value", got)
+	}
+}
+
+func TestCodexWebsocketCacheKeyDoesNotReplaceSession(t *testing.T) {
+	headers := http.Header{"Session-Id": {"session"}, "Thread-Id": {"thread"}}
+	body := []byte(`{"prompt_cache_key":"cache","input":[]}`)
+	req := cliproxyexecutor.Request{Payload: body}
+	payload, upstream := applyCodexPromptCacheHeaders(sdktranslator.FormatOpenAIResponse, req, body)
+	upstream = applyCodexWebsocketHeaders(t.Context(), upstream, nil, "", &config.Config{}, false, headers)
+	if upstream.Get("Session-Id") != "session" || upstream.Get("Thread-Id") != "thread" || headerValueCaseInsensitive(upstream, "session_id") != "" || headerValueCaseInsensitive(upstream, "conversation_id") != "" {
+		t.Fatalf("mixed client and cache identifiers: %v", upstream)
+	}
+	if got := ojson.GetBytes(payload, "prompt_cache_key").String(); got != "cache" {
+		t.Fatalf("prompt_cache_key = %q", got)
 	}
 }
 

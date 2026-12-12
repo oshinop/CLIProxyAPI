@@ -39,7 +39,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	if e.shouldCompactCompatResponsesTrigger(isCompat, req, opts) {
 		return e.executeCodexResponsesCompactionStream(ctx, auth, req, opts)
 	}
-	if errPrev := rejectSyntheticCompactionPreviousResponseID(ctx, req.Payload); errPrev != nil {
+	if errPrev := validateCodexParent(ctx, req.Payload, false); errPrev != nil {
 		return nil, errPrev
 	}
 
@@ -144,10 +144,14 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		reporter.SetUpstreamModel(upstreamModel)
 	}
 	reporter.SetTranslatedReasoningEffort(upstreamBody, to.String())
+	opts.Headers, err = codexHTTPFrameHeaders(ctx, opts.Headers, doc, useSIWC)
+	if err != nil {
+		return nil, err
+	}
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-		applyModelHeaderOverrides(request.Header, upstreamModel)
+		applyModelHeaderOverrides(request.Header, upstreamModel, e.cfg, auth)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

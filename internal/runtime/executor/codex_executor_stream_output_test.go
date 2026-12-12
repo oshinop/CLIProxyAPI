@@ -18,6 +18,78 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+func TestCodexHTTPRejectsUnresolvedParent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unresolved continuation reached upstream")
+	}))
+	defer server.Close()
+	exec := NewCodexExecutor(&config.Config{})
+	auth := codexOAuthTestAuth(server.URL)
+	req := cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"previous_response_id":"resp_old","input":"continue"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	_, nonstream := exec.Execute(t.Context(), auth, req, opts)
+	opts.Stream = true
+	_, stream := exec.ExecuteStream(t.Context(), auth, req, opts)
+	for _, err := range []error{nonstream, stream} {
+		failure, ok := err.(interface{ StatusCode() int })
+		if !ok || failure.StatusCode() != http.StatusConflict || !strings.Contains(err.Error(), "previous_response_not_found") {
+			t.Fatalf("expected unresolved parent conflict, got %v", err)
+		}
+	}
+}
+
+func TestCodexHTTPFallbackUsesFrameMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(codexResponsesLiteHeader) != "true" || r.Header.Get("X-Codex-Turn-State") != "current" {
+			t.Errorf("wrong frame headers: %v", r.Header)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"response.done","response":{"id":"resp_done","status":"completed","output":[]}}` + "\n\n"))
+	}))
+	defer server.Close()
+	exec := NewCodexAutoExecutor(&config.Config{})
+	auth := codexOAuthTestAuth(server.URL)
+	ctx := cliproxyexecutor.WithDownstreamWebsocket(t.Context())
+	req := cliproxyexecutor.Request{Model: "gpt-5.4", Payload: []byte(`{"model":"gpt-5.4","input":"hello","client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true","x-codex-turn-state":"current"}}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Headers: http.Header{"X-Codex-Turn-State": {"initial"}}}
+	res, err := exec.Execute(ctx, auth, req, opts)
+	if err != nil || ojson.GetBytes(res.Payload, "id").String() != "resp_done" {
+		t.Fatalf("nonstream response.done: %s, %v", res.Payload, err)
+	}
+	opts.Stream = true
+	stream, err := exec.ExecuteStream(ctx, auth, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	for chunk := range stream.Chunks {
+		if chunk.Err != nil {
+			t.Fatal(chunk.Err)
+		}
+		output.Write(chunk.Payload)
+	}
+	if !strings.Contains(output.String(), "response.completed") || opts.Headers.Get("X-Codex-Turn-State") != "initial" || opts.Headers.Get(codexResponsesLiteHeader) != "" {
+		t.Fatalf("unexpected completion or mutated handshake: %s %v", output.String(), opts.Headers)
+	}
+}
+
+func TestCodexCompletionDoesNotBorrowUnrelatedIDs(t *testing.T) {
+	items := map[int64][]byte{
+		0: []byte(`{"type":"reasoning","id":"rs_1","encrypted_content":"encrypted"}`),
+		1: []byte(`{"type":"message","id":"msg_1","role":"assistant","content":[]}`),
+	}
+	for _, output := range []string{
+		`[{"type":"message","role":"assistant","content":[]}]`,
+		`[{"type":"message","role":"assistant","content":[]},{"type":"reasoning","encrypted_content":"encrypted"}]`,
+		`[{"type":"reasoning","encrypted_content":"other"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"other"}]}]`,
+	} {
+		data := []byte(`{"type":"response.completed","response":{"output":` + output + `}}`)
+		if got := patchCodexCompletedOutput(data, items, nil); !bytes.Equal(got, data) {
+			t.Fatalf("assigned an unrelated ID: %s", got)
+		}
+	}
+}
+
 func TestCodexExecutorExecute_NonEmptyCompletionOutputHydratesMissingItemID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
